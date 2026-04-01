@@ -1,0 +1,91 @@
+# User Guide
+
+이 문서는 코드를 수정하지 않고도 시뮬레이터를 실행하고, 플레이하고, 수치를 조정하고 싶은 사람을 위한 안내서입니다.
+
+## 이 시스템으로 할 수 있는 것
+
+- 미니 태양계에서 우주선을 직접 조작할 수 있습니다.
+- 헤드리스 시뮬레이션으로 반복 실험을 할 수 있습니다.
+- 강화학습 환경으로 상태와 보상을 받을 수 있습니다.
+- 행성 반지름, 중력 파라미터, 궤도 반지름, 우주선 추력 같은 값을 실시간으로 바꿔볼 수 있습니다.
+
+## 설치
+
+```bash
+python3 -m venv .venv
+./.venv/bin/python -m pip install -e . pytest
+```
+
+## 실행 방법
+
+플레이어블 샌드박스:
+
+```bash
+./.venv/bin/python -m advanced_lunar_lander play --config configs/default_solar_system.toml
+```
+
+헤드리스 시뮬레이션:
+
+```bash
+./.venv/bin/python -m advanced_lunar_lander simulate --steps 300 --action "0.8,0.0,0.0,0.0"
+```
+
+Gym 환경 점검:
+
+```bash
+./.venv/bin/python -m advanced_lunar_lander env-demo --steps 120
+```
+
+## 게임 조작
+
+- 화면은 전체 태양계 메인 뷰와 우주선 확대 추적 뷰를 동시에 보여줍니다.
+- `W/S`: 메인 추력
+- `A/D`: 질량 중심을 지나는 좌우 추력
+- `J/L`: 회전 효과가 섞이는 좌우 추력
+- `Q/E`: 순수 회전 추력
+- `R`: 리셋
+- `P`: 일시정지
+- `1/2/3`: 카메라 전환
+- `Z/X`: 줌 인/줌 아웃
+- `T`: 튜닝 패널 열기/닫기
+- `위/아래`: 튜닝 파라미터 선택
+- `좌/우`: 현재 파라미터 조정
+- `Shift + 좌/우`: 큰 폭으로 조정
+- `F5`: 파일에서 다시 불러오기
+- `F6`: 현재 튜닝 값을 파일로 저장
+
+## 어떤 파일을 수정하면 되는가
+
+일반 사용자가 가장 자주 손대는 파일은 [`configs/default_solar_system.toml`](/Users/younhj/Desktop/Projects/2026-HAI-AdvancedLunarLander/configs/default_solar_system.toml)입니다.
+
+여기서 바꿀 수 있는 대표 값:
+
+- 태양 중력 파라미터와 반지름
+- 각 행성의 반지름, 중력 파라미터, 공전 반지름, 공전 주기, 착륙 허용 속도
+- 우주선 질량, 연료량, 추력, 회전 토크
+- 시간 간격과 월드 경계
+
+## 튜닝 팁
+
+- 특정 천체가 너무 강하게 끌어당긴다면 그 천체의 `gravity_parameter`를 낮춰보세요.
+- 출발이 너무 무겁다면 `ship.main_thruster_force`를 올리세요.
+- 회전 제어가 답답하면 `ship.angular_thruster_torque`를 올리세요.
+- 공전 변화가 너무 빠르면 `orbit_period`를 키우세요.
+- 타깃 착륙 판정을 쉽게 하려면 `safe_landing_speed`와 `safe_landing_tilt`를 완화하세요.
+
+## 결과를 보는 방법
+
+- 게임 화면에서는 HUD에서 속도, 연료, 회전 방향, 다리 접촉 여부, 타깃까지 거리 등을 확인할 수 있습니다.
+- `simulate` 명령은 최종 상태를 출력합니다.
+- `simulate --trace-out trace.csv`를 사용하면 시간별 로그를 CSV로 저장할 수 있습니다.
+
+## 자주 있는 질문
+
+`왜 바로 추락하나요?`
+초기 자세, 초기 고도, 천체별 중력 파라미터, 메인 추력의 조합이 맞지 않을 가능성이 큽니다.
+
+`왜 태양에 못 착륙하나요?`
+현재 기본 설계에서는 태양은 착륙 대상이 아니라 중심 중력원입니다.
+
+`왜 목표가 아닌 다른 행성에 착륙했는데 성공이 아니죠?`
+미션 설정에서 지정한 `target_planet`에 착륙해야 성공입니다.
