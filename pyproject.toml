@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "advanced-lunar-lander"
+version = "0.1.0"
+description = "A 2D interplanetary landing simulator with Gymnasium and pygame."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "gymnasium>=1.0.0",
+  "numpy>=2.0.0",
+  "pygame>=2.6.0",
+]
+
+[project.scripts]
+advanced-lunar-lander = "advanced_lunar_lander.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+

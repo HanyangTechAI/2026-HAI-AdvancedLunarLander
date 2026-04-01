@@ -1,0 +1,1086 @@
+"""Interactive pygame sandbox for manual playtesting and tuning.
+
+This module is intentionally opinionated toward experimentation:
+
+- the right-side panel exposes tunable parameters
+- hotkeys let the team reload and save scenario changes quickly
+- the HUD exposes exactly the same state concepts used by the RL environment
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from math import cos, sin
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+import pygame
+
+from advanced_lunar_lander.config import load_scenario, save_scenario
+from advanced_lunar_lander.sim.models import BodyState
+from advanced_lunar_lander.sim.physics import SolarSystemSimulation, ship_hull_local_points
+
+
+@dataclass(slots=True)
+class TunableParameter:
+    """Small adapter object that makes a scenario field editable from the UI."""
+
+    label: str
+    display_label: str
+    getter: Callable[[], float]
+    setter: Callable[[float], None]
+    step: float
+    minimum: float | None = None
+
+    def value(self) -> float:
+        return float(self.getter())
+
+    def apply_delta(self, delta: float) -> None:
+        next_value = self.value() + delta
+        if self.minimum is not None:
+            next_value = max(self.minimum, next_value)
+        self.setter(next_value)
+
+
+@dataclass(slots=True)
+class EngineParticle:
+    """Short-lived visual particle used for thruster and exhaust feedback."""
+
+    position: np.ndarray
+    velocity: np.ndarray
+    ttl: float
+    max_ttl: float
+    size: float
+    color: tuple[int, int, int]
+
+
+class SandboxGame:
+    """Own the pygame window, input loop, rendering, and live tuning controls."""
+
+    def __init__(self, config_path: Path, width: int, height: int):
+        """Create a new interactive sandbox session."""
+        pygame.init()
+        pygame.display.set_caption("Advanced Lunar Lander Sandbox")
+        self.screen = pygame.display.set_mode((width, height))
+        self.clock = pygame.time.Clock()
+        self.font = self._load_font(18)
+        self.small_font = self._load_font(14)
+        self.width = width
+        self.height = height
+        self.config_path = config_path
+        self.scenario = load_scenario(config_path)
+        self.simulation = SolarSystemSimulation(self.scenario)
+        self.result = self.simulation.reset()
+        self.tunable_params = self._build_tunable_params()
+        self.selected_param = 0
+        self.paused = False
+        self.show_panel = True
+        self.camera_mode = "system"
+        self.zoom = 0.28
+        self.focus_zoom = 3.6
+        self.message = "W/S, A/D, J/L, Q/E로 조작. 방향키로 파라미터를 조정하세요."
+        self.message_timer = 6.0
+        self.star_field = self._build_star_field(180)
+        self.rng = np.random.default_rng(7)
+        self.held_keys: set[int] = set()
+        self.engine_particles: list[EngineParticle] = []
+        self.last_requested_action = np.zeros(4, dtype=np.float64)
+        self.last_applied_action = np.zeros(4, dtype=np.float64)
+        self.current_fps = 0.0
+
+    def run(self) -> None:
+        """Run the main pygame event and simulation loop until the window closes."""
+        running = True
+        while running:
+            dt = self.clock.tick(60) / 1000.0
+            self.current_fps = self.clock.get_fps()
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    running = False
+                elif event.type == pygame.KEYDOWN:
+                    self.held_keys.add(event.key)
+                    running = self._handle_keydown(event)
+                elif event.type == pygame.KEYUP:
+                    self.held_keys.discard(event.key)
+                elif hasattr(pygame, "WINDOWFOCUSLOST") and event.type == pygame.WINDOWFOCUSLOST:
+                    self.held_keys.clear()
+            if not running:
+                break
+
+            requested_action = self._current_action()
+            applied_action = np.zeros(4, dtype=np.float64)
+            if not self.paused and not (self.result.terminated or self.result.truncated):
+                self.result = self.simulation.step(requested_action)
+                applied_action = self.result.ship.last_action.copy()
+                self._emit_thruster_particles(applied_action)
+            self.last_requested_action = requested_action
+            self.last_applied_action = applied_action
+            self._update_particles(dt)
+
+            if self.message_timer > 0.0:
+                self.message_timer = max(0.0, self.message_timer - dt)
+
+            self._draw()
+            pygame.display.flip()
+
+        pygame.quit()
+
+    def _handle_keydown(self, event: pygame.event.Event) -> bool:
+        """Handle one-shot key events such as reset, camera changes, and tuning."""
+        multiplier = 5.0 if event.mod & pygame.KMOD_SHIFT else 1.0
+
+        if event.key == pygame.K_ESCAPE:
+            return False
+        if event.key == pygame.K_r:
+            self._reset_simulation("Simulation reset")
+        elif event.key == pygame.K_p:
+            self.paused = not self.paused
+            self._notify(f"Paused: {self.paused}")
+        elif event.key == pygame.K_t:
+            self.show_panel = not self.show_panel
+            self._notify(f"Tuning panel: {self.show_panel}")
+        elif event.key == pygame.K_F5:
+            self.scenario = load_scenario(self.config_path)
+            self._rebuild_for_scenario("Reloaded scenario from disk")
+        elif event.key == pygame.K_F6:
+            save_path = self.scenario.source_path or self.config_path
+            save_scenario(self.scenario, save_path)
+            self._notify(f"Saved tuned scenario to {save_path.name}")
+        elif event.key == pygame.K_1:
+            self.camera_mode = "system"
+            self._notify("Camera: solar system")
+        elif event.key == pygame.K_2:
+            self.camera_mode = "ship"
+            self._notify("Camera: ship follow")
+        elif event.key == pygame.K_3:
+            self.camera_mode = "target"
+            self._notify("Camera: target planet")
+        elif event.key == pygame.K_z:
+            self.zoom *= 1.12
+        elif event.key == pygame.K_x:
+            self.zoom /= 1.12
+        elif self.show_panel and event.key == pygame.K_UP:
+            self.selected_param = (self.selected_param - 1) % len(self.tunable_params)
+        elif self.show_panel and event.key == pygame.K_DOWN:
+            self.selected_param = (self.selected_param + 1) % len(self.tunable_params)
+        elif self.show_panel and event.key == pygame.K_LEFT:
+            self.tunable_params[self.selected_param].apply_delta(
+                -self.tunable_params[self.selected_param].step * multiplier
+            )
+            self._rebuild_for_scenario(f"Adjusted {self.tunable_params[self.selected_param].label}")
+        elif self.show_panel and event.key == pygame.K_RIGHT:
+            self.tunable_params[self.selected_param].apply_delta(
+                self.tunable_params[self.selected_param].step * multiplier
+            )
+            self._rebuild_for_scenario(f"Adjusted {self.tunable_params[self.selected_param].label}")
+        return True
+
+    def _current_action(self) -> np.ndarray:
+        """Convert currently held keyboard state into the 4D control vector."""
+        action = np.zeros(4, dtype=np.float64)
+        action[0] = float(self._is_held(pygame.K_w)) - float(self._is_held(pygame.K_s))
+        action[1] = float(self._is_held(pygame.K_d)) - float(self._is_held(pygame.K_a))
+        action[2] = float(self._is_held(pygame.K_l)) - float(self._is_held(pygame.K_j))
+        action[3] = float(self._is_held(pygame.K_q)) - float(self._is_held(pygame.K_e))
+        return action
+
+    def _draw(self) -> None:
+        """Render the current frame, HUD, and optional tuning panel."""
+        self.screen.fill((7, 10, 18))
+        world_width = self.width - (360 if self.show_panel else 0)
+        world_rect = pygame.Rect(0, 0, world_width, self.height)
+        panel_rect = pygame.Rect(world_width, 0, self.width - world_width, self.height)
+
+        for star in self.star_field:
+            if world_rect.collidepoint(star[0], star[1]):
+                self.screen.fill(star[2], pygame.Rect(star[0], star[1], 2, 2))
+
+        camera_center = self._camera_center()
+        self._draw_orbits(world_rect, camera_center, self.zoom)
+        self._draw_bodies(world_rect, camera_center, self.zoom)
+        self._draw_particles(world_rect, camera_center, self.zoom)
+        self._draw_ship(world_rect, camera_center, self.zoom, emphasize_marker=True)
+        self._draw_ship_focus_inset(world_rect)
+        self._draw_hud(world_rect)
+        self._draw_debug_panel(world_rect)
+
+        if self.show_panel:
+            self._draw_panel(panel_rect)
+
+        if self.message_timer > 0.0:
+            text = self.font.render(self.message, True, (240, 243, 247))
+            self.screen.blit(text, (20, self.height - 34))
+
+    def _camera_center(self) -> np.ndarray:
+        """Return the world-space center point for the active camera mode."""
+        if self.camera_mode == "ship":
+            return self.result.ship.position
+        if self.camera_mode == "target":
+            return self.result.target_body.position
+        return np.zeros(2, dtype=np.float64)
+
+    def _draw_orbits(self, world_rect: pygame.Rect, camera_center: np.ndarray, zoom: float) -> None:
+        """Render idealized orbit circles for the planets."""
+        for body in self.scenario.planets:
+            orbit_center = self._world_to_screen(np.zeros(2, dtype=np.float64), camera_center, world_rect, zoom)
+            orbit_radius = int(max(2.0, body.orbit_radius * zoom))
+            pygame.draw.circle(self.screen, (32, 40, 64), orbit_center, orbit_radius, 1)
+
+    def _draw_bodies(self, world_rect: pygame.Rect, camera_center: np.ndarray, zoom: float) -> None:
+        """Render the sun and planets using their configured colors and sizes."""
+        for body in self.result.bodies:
+            position = self._world_to_screen(body.position, camera_center, world_rect, zoom)
+            radius = max(3, int(body.config.radius * zoom))
+            pygame.draw.circle(self.screen, body.config.color, position, radius)
+            if body.kind == "planet":
+                self._draw_landing_pad(body, world_rect, camera_center, zoom)
+
+    def _draw_landing_pad(
+        self,
+        body: BodyState,
+        world_rect: pygame.Rect,
+        camera_center: np.ndarray,
+        zoom: float,
+    ) -> None:
+        """Draw the angular landing window used by the contact logic."""
+        pad_angle = body.config.landing_pad_angle
+        half_angle = body.config.landing_pad_half_angle
+        inner = body.config.radius - 1.5
+        outer = body.config.radius + 3.5
+        start = body.position + np.array([cos(pad_angle - half_angle), sin(pad_angle - half_angle)]) * inner
+        end = body.position + np.array([cos(pad_angle + half_angle), sin(pad_angle + half_angle)]) * inner
+        outer_start = body.position + np.array([cos(pad_angle - half_angle), sin(pad_angle - half_angle)]) * outer
+        outer_end = body.position + np.array([cos(pad_angle + half_angle), sin(pad_angle + half_angle)]) * outer
+        pad_points = [
+            self._world_to_screen(start, camera_center, world_rect, zoom),
+            self._world_to_screen(outer_start, camera_center, world_rect, zoom),
+            self._world_to_screen(outer_end, camera_center, world_rect, zoom),
+            self._world_to_screen(end, camera_center, world_rect, zoom),
+        ]
+        pygame.draw.lines(self.screen, (248, 242, 157), False, pad_points, 2)
+
+    def _draw_ship(
+        self,
+        world_rect: pygame.Rect,
+        camera_center: np.ndarray,
+        zoom: float,
+        emphasize_marker: bool = False,
+    ) -> None:
+        """Render the ship hull, landing legs, and active thrust plumes."""
+        hull_points = self._ship_hull_points(camera_center, world_rect, zoom)
+        pygame.draw.polygon(self.screen, self.scenario.ship.color, hull_points)
+        pygame.draw.polygon(self.screen, (25, 28, 36), hull_points, 2)
+
+        ship_center = self._world_to_screen(self.result.ship.position, camera_center, world_rect, zoom)
+        if emphasize_marker and self.scenario.ship.radius * zoom < 4.5:
+            marker_radius = max(8, int(12 * min(1.8, 0.35 / max(self.zoom, 0.001))))
+            pygame.draw.circle(self.screen, (242, 246, 255), ship_center, marker_radius, 1)
+            nose = (
+                ship_center[0] + int(self._ship_up()[0] * marker_radius),
+                ship_center[1] - int(self._ship_up()[1] * marker_radius),
+            )
+            pygame.draw.line(self.screen, (255, 188, 110), ship_center, nose, 2)
+
+        for index, (anchor, tip) in enumerate(self.simulation.leg_segments()):
+            color = (123, 245, 144) if self.result.ship.leg_contacts[index] else (200, 200, 215)
+            pygame.draw.line(
+                self.screen,
+                color,
+                self._world_to_screen(anchor, camera_center, world_rect, zoom),
+                self._world_to_screen(tip, camera_center, world_rect, zoom),
+                2,
+            )
+
+        action = self.last_applied_action
+        if action[0] > 0.05:
+            plume_center = self.result.ship.position - self._ship_up() * (self.scenario.ship.radius * 1.1)
+            tail = plume_center - self._ship_up() * (self.scenario.ship.radius * (1.3 + action[0]))
+            pygame.draw.line(
+                self.screen,
+                (255, 160, 96),
+                self._world_to_screen(plume_center, camera_center, world_rect, zoom),
+                self._world_to_screen(tail, camera_center, world_rect, zoom),
+                3,
+            )
+        elif action[0] < -0.05:
+            plume_center = self.result.ship.position + self._ship_up() * (self.scenario.ship.radius * 1.15)
+            tail = plume_center + self._ship_up() * (self.scenario.ship.radius * (1.1 + abs(action[0])))
+            pygame.draw.line(
+                self.screen,
+                (149, 218, 255),
+                self._world_to_screen(plume_center, camera_center, world_rect, zoom),
+                self._world_to_screen(tail, camera_center, world_rect, zoom),
+                3,
+            )
+
+    def _draw_ship_focus_inset(self, world_rect: pygame.Rect) -> None:
+        """Render a zoomed ship-follow inset so the spacecraft stays readable."""
+        inset_width = min(360, max(280, int(world_rect.width * 0.34)))
+        inset_height = min(260, max(210, int(inset_width * 0.72)))
+        inset_rect = pygame.Rect(
+            world_rect.right - inset_width - 18,
+            world_rect.bottom - inset_height - 18,
+            inset_width,
+            inset_height,
+        )
+
+        if inset_rect.left < world_rect.left + 18:
+            return
+
+        pygame.draw.rect(self.screen, (11, 16, 28), inset_rect, border_radius=14)
+        pygame.draw.rect(self.screen, (83, 104, 148), inset_rect, 2, border_radius=14)
+
+        inner_rect = inset_rect.inflate(-16, -16)
+        pygame.draw.rect(self.screen, (8, 13, 24), inner_rect, border_radius=10)
+
+        local_zoom = min(8.0, max(3.0, self.focus_zoom, self.zoom * 12.0))
+        ship_center = self.result.ship.position
+        previous_clip = self.screen.get_clip()
+        self.screen.set_clip(inner_rect)
+        self._draw_focus_grid(inner_rect)
+        self._draw_bodies(inner_rect, ship_center, local_zoom)
+        self._draw_particles(inner_rect, ship_center, local_zoom)
+        self._draw_ship(inner_rect, ship_center, local_zoom, emphasize_marker=False)
+        self._draw_force_vectors(inner_rect)
+        self._draw_rotation_indicator(inner_rect)
+        self.screen.set_clip(previous_clip)
+
+        label = self.small_font.render("우주선 확대", True, (240, 243, 247))
+        self.screen.blit(label, (inset_rect.right - label.get_width() - 14, inset_rect.top + 10))
+        sublabel = self.small_font.render(f"x{local_zoom:.1f} 추적 뷰", True, (171, 182, 207))
+        self.screen.blit(sublabel, (inset_rect.right - sublabel.get_width() - 14, inset_rect.top + 28))
+
+    def _draw_hud(self, world_rect: pygame.Rect) -> None:
+        """Render player-facing telemetry and control hints."""
+        velocity = self.result.ship.velocity
+        acceleration = self.result.ship.acceleration
+        speed = float(np.linalg.norm(velocity))
+        accel_mag = float(np.linalg.norm(acceleration))
+        angular_velocity = float(self.result.ship.angular_velocity)
+        angular_acceleration = float(self.result.ship.angular_acceleration)
+        target_distance = self.simulation.surface_distance_to(self.result.target_body)
+        lines = [
+            f"시나리오: {self.scenario.name}",
+            f"상태: {self.result.status}",
+            f"임무: {self.scenario.mission.source_planet} -> {self.scenario.mission.target_planet}",
+            f"시간: {self.result.elapsed_time:7.2f}s",
+            f"속도 x/y: {velocity[0]:+7.2f}, {velocity[1]:+7.2f}",
+            f"속도 크기: {speed:7.2f}",
+            f"가속도 x/y: {acceleration[0]:+7.2f}, {acceleration[1]:+7.2f}",
+            f"가속도 크기: {accel_mag:7.2f}",
+            f"각속도: {angular_velocity:+7.3f} / 크기 {abs(angular_velocity):7.3f}",
+            f"각가속도: {angular_acceleration:+7.3f} / 크기 {abs(angular_acceleration):7.3f}",
+            f"연료: {self.result.ship.fuel:7.2f}",
+            f"회전 방향: {self.result.ship.rotation_direction:+.0f}",
+            f"다리 접촉: {int(self.result.ship.leg_contacts[0])}, {int(self.result.ship.leg_contacts[1])}",
+            f"목표 표면 거리: {target_distance:7.2f}",
+            f"카메라: {self.camera_mode} / 메인 줌: {self.zoom:.2f}",
+            f"확대 뷰 줌: {max(3.0, self.focus_zoom, self.zoom * 12.0):.2f}",
+        ]
+        if self.result.terminated or self.result.truncated:
+            lines.append("에피소드 종료: R 키로 리셋")
+        if self.result.reason:
+            lines.append(f"사유: {self.result.reason}")
+
+        y = 18
+        for line in lines:
+            text = self.font.render(line, True, (238, 240, 247))
+            self.screen.blit(text, (18, y))
+            y += 24
+
+        control_text = [
+            "조작",
+            "W/S 메인, A/D 측면, J/L 오프셋, Q/E 회전",
+            "R 리셋, P 일시정지, 1/2/3 카메라, Z/X 줌",
+            "T 패널, F5 다시 불러오기, F6 저장",
+        ]
+        y = world_rect.height - 108
+        for line in control_text:
+            text = self.small_font.render(line, True, (197, 203, 220))
+            self.screen.blit(text, (18, y))
+            y += 18
+
+    def _draw_debug_panel(self, world_rect: pygame.Rect) -> None:
+        """Render runtime input and frame diagnostics for debugging control issues."""
+        panel_rect = pygame.Rect(world_rect.right - 250, 18, 232, 156)
+        if panel_rect.left < 16:
+            return
+
+        pygame.draw.rect(self.screen, (13, 19, 31), panel_rect, border_radius=12)
+        pygame.draw.rect(self.screen, (66, 87, 126), panel_rect, 2, border_radius=12)
+
+        fps_text = self.small_font.render(f"프레임레이트: {self.current_fps:5.1f}", True, (240, 243, 247))
+        self.screen.blit(fps_text, (panel_rect.left + 12, panel_rect.top + 10))
+
+        active_labels = self._active_key_labels()
+        keys_text = self.small_font.render(
+            f"입력 키: {' '.join(active_labels) if active_labels else '없음'}",
+            True,
+            (208, 216, 234),
+        )
+        self.screen.blit(keys_text, (panel_rect.left + 12, panel_rect.top + 30))
+
+        requested_values = ", ".join(f"{value:+.1f}" for value in self.last_requested_action)
+        requested_text = self.small_font.render(f"요청 액션: [{requested_values}]", True, (208, 216, 234))
+        self.screen.blit(requested_text, (panel_rect.left + 12, panel_rect.top + 48))
+
+        applied_values = ", ".join(f"{value:+.1f}" for value in self.last_applied_action)
+        applied_text = self.small_font.render(f"적용 액션: [{applied_values}]", True, (208, 216, 234))
+        self.screen.blit(applied_text, (panel_rect.left + 12, panel_rect.top + 66))
+
+        state_text = self.small_font.render(self._control_status_text(), True, (208, 216, 234))
+        self.screen.blit(state_text, (panel_rect.left + 12, panel_rect.top + 84))
+
+        key_specs = [
+            ("Q", pygame.K_q),
+            ("W", pygame.K_w),
+            ("E", pygame.K_e),
+            ("A", pygame.K_a),
+            ("S", pygame.K_s),
+            ("D", pygame.K_d),
+            ("J", pygame.K_j),
+            ("L", pygame.K_l),
+        ]
+        start_x = panel_rect.left + 12
+        start_y = panel_rect.top + 108
+        box_w = 24
+        gap = 6
+        for index, (label, key) in enumerate(key_specs):
+            x = start_x + index * (box_w + gap)
+            active = self._is_held(key)
+            fill = (240, 179, 82) if active else (31, 41, 62)
+            text_color = (28, 30, 36) if active else (226, 232, 244)
+            key_rect = pygame.Rect(x, start_y, box_w, 24)
+            pygame.draw.rect(self.screen, fill, key_rect, border_radius=6)
+            pygame.draw.rect(self.screen, (96, 114, 154), key_rect, 1, border_radius=6)
+            label_surface = self.small_font.render(label, True, text_color)
+            self.screen.blit(label_surface, label_surface.get_rect(center=key_rect.center))
+
+    def _draw_panel(self, rect: pygame.Rect) -> None:
+        """Render the live parameter tuning panel."""
+        pygame.draw.rect(self.screen, (18, 23, 33), rect)
+        pygame.draw.line(self.screen, (48, 60, 86), (rect.left, 0), (rect.left, rect.bottom), 2)
+
+        current_index = self.selected_param + 1 if self.tunable_params else 0
+        total_count = len(self.tunable_params)
+        header = self.font.render("튜닝", True, (245, 247, 251))
+        self.screen.blit(header, (rect.left + 16, 16))
+        summary = self.small_font.render(f"현재 변수: {current_index} / {total_count}", True, (204, 210, 225))
+        self.screen.blit(summary, (rect.left + 16, 38))
+        helper_lines = [
+            "위/아래: 변수 선택",
+            "좌/우: 값 조정",
+            "Shift: 큰 폭 조정",
+        ]
+        y = 62
+        for line in helper_lines:
+            text = self.small_font.render(line, True, (190, 196, 212))
+            self.screen.blit(text, (rect.left + 16, y))
+            y += 18
+
+        list_top = 136
+        list_bottom = rect.bottom - 24
+        row_height = 22
+        indicator_margin = 18
+        content_top = list_top + indicator_margin
+        content_bottom = list_bottom - indicator_margin
+        visible_count = max(1, (content_bottom - content_top) // row_height)
+        max_start = max(0, total_count - visible_count)
+        start = min(max(0, self.selected_param - visible_count // 2), max_start)
+        end = min(total_count, start + visible_count)
+        y = content_top
+        for index in range(start, end):
+            param = self.tunable_params[index]
+            active = index == self.selected_param
+            color = (255, 244, 156) if active else (225, 228, 236)
+            label = f"{param.display_label}: {param.value():.3f}"
+            text = self.small_font.render(label, True, color)
+            if active:
+                pygame.draw.rect(
+                    self.screen,
+                    (40, 52, 78),
+                    pygame.Rect(rect.left + 10, y - 2, rect.width - 20, 18),
+                    border_radius=6,
+                )
+            self.screen.blit(text, (rect.left + 18, y))
+            y += 22
+
+        if total_count > 0:
+            track_rect = pygame.Rect(rect.right - 18, content_top, 4, max(24, content_bottom - content_top))
+            pygame.draw.rect(self.screen, (45, 57, 82), track_rect, border_radius=4)
+            thumb_height = max(18, int(track_rect.height * min(1.0, visible_count / total_count)))
+            max_scroll = max(1, total_count - visible_count)
+            progress = min(1.0, max(0.0, start / max_scroll))
+            thumb_y = track_rect.top + int((track_rect.height - thumb_height) * progress)
+            thumb_rect = pygame.Rect(track_rect.left - 2, thumb_y, 8, thumb_height)
+            pygame.draw.rect(self.screen, (225, 181, 96), thumb_rect, border_radius=6)
+
+            if start > 0:
+                up_center_x = rect.right - 28
+                up_center_y = list_top + 7
+                pygame.draw.polygon(
+                    self.screen,
+                    (225, 181, 96),
+                    [
+                        (up_center_x, up_center_y - 7),
+                        (up_center_x - 7, up_center_y + 5),
+                        (up_center_x + 7, up_center_y + 5),
+                    ],
+                )
+                more_up = self.small_font.render(f"위 {start}개", True, (214, 220, 234))
+                self.screen.blit(more_up, (rect.left + 18, list_top + 1))
+
+            if end < total_count:
+                down_center_x = rect.right - 28
+                down_center_y = list_bottom - 7
+                pygame.draw.polygon(
+                    self.screen,
+                    (225, 181, 96),
+                    [
+                        (down_center_x, down_center_y + 7),
+                        (down_center_x - 7, down_center_y - 5),
+                        (down_center_x + 7, down_center_y - 5),
+                    ],
+                )
+                more_down = self.small_font.render(f"아래 {total_count - end}개", True, (214, 220, 234))
+                self.screen.blit(more_down, (rect.left + 18, list_bottom - 14))
+
+    def _world_to_screen(
+        self,
+        world_position: np.ndarray,
+        camera_center: np.ndarray,
+        world_rect: pygame.Rect,
+        zoom: float | None = None,
+    ) -> tuple[int, int]:
+        """Map a world-space point into screen-space under the current camera."""
+        active_zoom = self.zoom if zoom is None else zoom
+        screen_x = world_rect.centerx + int((world_position[0] - camera_center[0]) * active_zoom)
+        screen_y = world_rect.centery - int((world_position[1] - camera_center[1]) * active_zoom)
+        return screen_x, screen_y
+
+    def _reset_simulation(self, message: str) -> None:
+        """Rebuild the simulation using the current in-memory scenario values."""
+        self.simulation = SolarSystemSimulation(self.scenario)
+        self.result = self.simulation.reset()
+        self.last_requested_action = np.zeros(4, dtype=np.float64)
+        self.last_applied_action = np.zeros(4, dtype=np.float64)
+        self._notify(message)
+
+    def _rebuild_for_scenario(self, message: str) -> None:
+        """Refresh editable bindings and restart after a parameter change."""
+        self.tunable_params = self._build_tunable_params()
+        self._reset_simulation(message)
+
+    def _notify(self, message: str) -> None:
+        """Show a short transient message in the HUD."""
+        self.message = message
+        self.message_timer = 3.0
+
+    def _ship_up(self) -> np.ndarray:
+        """Return the ship's local up vector in world coordinates."""
+        angle = self.result.ship.angle
+        return np.array([-sin(angle), cos(angle)], dtype=np.float64)
+
+    def _draw_rotation_indicator(self, rect: pygame.Rect) -> None:
+        """Draw a curved arrow for pure angular control inside the ship inset."""
+        turn = float(self.last_applied_action[3])
+        if abs(turn) <= 0.05:
+            return
+
+        center = np.array(rect.center, dtype=np.float64)
+        radius = min(rect.width, rect.height) * 0.22
+        color = (255, 184, 96)
+        if turn > 0.0:
+            path = self._screen_arc_points(center, radius, np.deg2rad(-30.0), np.deg2rad(210.0), 36)
+            direction_text = "반시계 회전"
+        else:
+            path = self._screen_arc_points(center, radius, np.deg2rad(210.0), np.deg2rad(-30.0), 36)
+            direction_text = "시계 회전"
+
+        pygame.draw.lines(self.screen, color, False, [tuple(point.astype(int)) for point in path], 3)
+        head = path[-1]
+        previous = path[-2]
+        tangent = head - previous
+        tangent = tangent / max(np.linalg.norm(tangent), 1e-6)
+        normal = np.array([-tangent[1], tangent[0]], dtype=np.float64)
+        base = head - tangent * 12.0
+        left = base + normal * 5.0
+        right = base - normal * 5.0
+        pygame.draw.polygon(
+            self.screen,
+            color,
+            [
+                tuple(head.astype(int)),
+                tuple(left.astype(int)),
+                tuple(right.astype(int)),
+            ],
+        )
+        label = self.small_font.render(direction_text, True, (246, 225, 177))
+        self.screen.blit(label, (rect.left + 12, rect.bottom - 26))
+
+    def _draw_force_vectors(self, rect: pygame.Rect) -> None:
+        """Draw external force, thrust force, and total force vectors in the inset."""
+        external_force, thrust_force, total_force = self._force_vectors()
+        entries = [
+            ("외력", external_force, (116, 190, 255), np.array([-26.0, 24.0], dtype=np.float64)),
+            ("추력", thrust_force, (255, 118, 118), np.array([26.0, 24.0], dtype=np.float64)),
+            ("합력", total_force, (206, 128, 255), np.array([0.0, -28.0], dtype=np.float64)),
+        ]
+        max_arrow_length = min(rect.width, rect.height) * 0.26
+        force_scale = max_arrow_length / 160.0
+        ship_center = np.array(rect.center, dtype=np.float64)
+
+        for label, vector, color, origin_offset in entries:
+            origin = ship_center + origin_offset
+            magnitude = float(np.linalg.norm(vector))
+            if magnitude > 1e-6:
+                direction = vector / magnitude
+                arrow_length = min(max_arrow_length, max(6.0, magnitude * force_scale))
+                screen_delta = np.array([direction[0], -direction[1]], dtype=np.float64) * arrow_length
+                tip = origin + screen_delta
+            else:
+                tip = origin
+            self._draw_arrow(origin, tip, color, width=3)
+            pygame.draw.circle(self.screen, color, origin.astype(int), 3)
+
+        legend_entries = [
+            ("외력", external_force, (116, 190, 255)),
+            ("추력", thrust_force, (255, 118, 118)),
+            ("합력", total_force, (206, 128, 255)),
+        ]
+        legend_y = rect.top + 10
+        for label, vector, color in legend_entries:
+            text = self.small_font.render(f"{label} |F| {np.linalg.norm(vector):6.2f}", True, color)
+            self.screen.blit(text, (rect.left + 12, legend_y))
+            legend_y += 18
+
+    def _ship_basis(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return local right/up basis vectors for VFX and UI helpers."""
+        angle = self.result.ship.angle
+        right = np.array([cos(angle), sin(angle)], dtype=np.float64)
+        up = np.array([-sin(angle), cos(angle)], dtype=np.float64)
+        return right, up
+
+    def _draw_focus_grid(self, rect: pygame.Rect) -> None:
+        """Draw lightweight frame guides inside the zoomed ship inset."""
+        center = rect.center
+        pygame.draw.line(self.screen, (28, 40, 68), (rect.left, center[1]), (rect.right, center[1]), 1)
+        pygame.draw.line(self.screen, (28, 40, 68), (center[0], rect.top), (center[0], rect.bottom), 1)
+        pygame.draw.circle(self.screen, (34, 48, 78), center, min(rect.width, rect.height) // 4, 1)
+
+    def _ship_hull_points(
+        self,
+        camera_center: np.ndarray,
+        world_rect: pygame.Rect,
+        zoom: float,
+    ) -> list[tuple[int, int]]:
+        """Return the shared AND-gate hull outline in screen coordinates."""
+        local_points = ship_hull_local_points(self.scenario.ship.radius)
+        return [self._ship_local_to_screen(point, camera_center, world_rect, zoom) for point in local_points]
+
+    def _ship_local_to_world(self, local_point: np.ndarray) -> np.ndarray:
+        """Transform a ship-local point into world coordinates."""
+        right, up = self._ship_basis()
+        return self.result.ship.position + right * local_point[0] + up * local_point[1]
+
+    def _ship_local_to_screen(
+        self,
+        local_point: np.ndarray,
+        camera_center: np.ndarray,
+        world_rect: pygame.Rect,
+        zoom: float,
+    ) -> tuple[int, int]:
+        """Transform a ship-local point directly into screen coordinates."""
+        return self._world_to_screen(self._ship_local_to_world(local_point), camera_center, world_rect, zoom)
+
+    def _screen_arc_points(
+        self,
+        center: np.ndarray,
+        radius: float,
+        start_angle: float,
+        end_angle: float,
+        steps: int,
+    ) -> list[np.ndarray]:
+        """Sample an arc using screen-space coordinates while preserving visual direction."""
+        angles = np.linspace(start_angle, end_angle, steps)
+        return [
+            np.array(
+                [
+                    center[0] + radius * cos(angle),
+                    center[1] - radius * sin(angle),
+                ],
+                dtype=np.float64,
+            )
+            for angle in angles
+        ]
+
+    def _draw_arrow(
+        self,
+        origin: np.ndarray,
+        tip: np.ndarray,
+        color: tuple[int, int, int],
+        width: int = 2,
+    ) -> None:
+        """Draw a simple arrow in screen coordinates."""
+        start = tuple(origin.astype(int))
+        end = tuple(tip.astype(int))
+        pygame.draw.line(self.screen, color, start, end, width)
+
+        delta = tip - origin
+        length = float(np.linalg.norm(delta))
+        if length <= 1.0:
+            return
+
+        direction = delta / length
+        normal = np.array([-direction[1], direction[0]], dtype=np.float64)
+        head_size = min(10.0, max(6.0, length * 0.18))
+        base = tip - direction * head_size
+        left = base + normal * (head_size * 0.45)
+        right = base - normal * (head_size * 0.45)
+        pygame.draw.polygon(
+            self.screen,
+            color,
+            [
+                tuple(tip.astype(int)),
+                tuple(left.astype(int)),
+                tuple(right.astype(int)),
+            ],
+        )
+
+    def _thrust_force_vector(self) -> np.ndarray:
+        """Return the linear thrust force generated by the applied action."""
+        action = self.last_applied_action
+        right, up = self._ship_basis()
+        ship = self.scenario.ship
+        return (
+            up * action[0] * ship.main_thruster_force
+            + right * action[1] * ship.lateral_thruster_force
+            + right * action[2] * ship.offset_thruster_force
+        )
+
+    def _force_vectors(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return external force, thrust force, and total force for the current frame."""
+        total_force = self.result.ship.acceleration * self.result.ship.current_mass
+        thrust_force = self._thrust_force_vector()
+        external_force = total_force - thrust_force
+        return external_force, thrust_force, total_force
+
+    def _emit_thruster_particles(self, action: np.ndarray) -> None:
+        """Spawn short-lived flame particles from active thrusters."""
+        right, up = self._ship_basis()
+        radius = self.scenario.ship.radius
+        ship_position = self.result.ship.position
+
+        if action[0] > 0.05:
+            origin = ship_position - up * (radius * 1.1)
+            self._spawn_particle_burst(origin, -up, right, action[0], radius_scale=0.42)
+        elif action[0] < -0.05:
+            origin = ship_position + up * (radius * 1.05)
+            self._spawn_particle_burst(origin, up, right, abs(action[0]), radius_scale=0.30)
+
+        if abs(action[1]) > 0.05:
+            direction = -right * np.sign(action[1])
+            origin = ship_position + direction * (radius * 0.95)
+            self._spawn_particle_burst(origin, direction, up, abs(action[1]), radius_scale=0.26)
+
+        if abs(action[2]) > 0.05:
+            direction = -right * np.sign(action[2])
+            origin = ship_position + up * (radius * 0.4) - direction * (radius * 0.9)
+            self._spawn_particle_burst(origin, direction, up, abs(action[2]), radius_scale=0.24)
+
+        if len(self.engine_particles) > 700:
+            self.engine_particles = self.engine_particles[-700:]
+
+    def _spawn_particle_burst(
+        self,
+        origin: np.ndarray,
+        direction: np.ndarray,
+        spread_axis: np.ndarray,
+        intensity: float,
+        radius_scale: float,
+    ) -> None:
+        """Create a small burst of engine particles with warm flame colors."""
+        intensity = float(max(0.0, min(1.0, intensity)))
+        count = 2 + int(7 * intensity)
+        flame_colors = [
+            (255, 244, 214),
+            (255, 215, 120),
+            (255, 159, 76),
+            (237, 88, 58),
+        ]
+        for _ in range(count):
+            ttl = float(self.rng.uniform(0.16, 0.34))
+            position = origin + spread_axis * self.rng.uniform(-self.scenario.ship.radius * radius_scale, self.scenario.ship.radius * radius_scale)
+            velocity = (
+                direction * self.rng.uniform(14.0, 28.0)
+                + spread_axis * self.rng.uniform(-5.5, 5.5)
+                + self.result.ship.velocity * 0.08
+            )
+            size = float(self.rng.uniform(1.4, 3.6))
+            color = flame_colors[int(self.rng.integers(0, len(flame_colors)))]
+            self.engine_particles.append(
+                EngineParticle(
+                    position=position.astype(np.float64),
+                    velocity=velocity.astype(np.float64),
+                    ttl=ttl,
+                    max_ttl=ttl,
+                    size=size,
+                    color=color,
+                )
+            )
+
+    def _update_particles(self, dt: float) -> None:
+        """Advance and cull engine particles."""
+        updated_particles: list[EngineParticle] = []
+        for particle in self.engine_particles:
+            particle.position = particle.position + particle.velocity * dt
+            particle.velocity = particle.velocity * (1.0 - min(0.85, 1.8 * dt))
+            particle.ttl -= dt
+            if particle.ttl > 0.0:
+                updated_particles.append(particle)
+        self.engine_particles = updated_particles
+
+    def _draw_particles(self, world_rect: pygame.Rect, camera_center: np.ndarray, zoom: float) -> None:
+        """Render all active engine particles in the requested camera view."""
+        for particle in self.engine_particles:
+            fraction = max(0.0, min(1.0, particle.ttl / max(particle.max_ttl, 1e-6)))
+            position = self._world_to_screen(particle.position, camera_center, world_rect, zoom)
+            if not world_rect.collidepoint(position):
+                continue
+            color = tuple(int(channel * (0.35 + 0.65 * fraction)) for channel in particle.color)
+            radius = max(1, int(particle.size * max(0.75, zoom * 0.8)))
+            pygame.draw.circle(self.screen, color, position, radius)
+
+    def _is_held(self, key: int) -> bool:
+        """Return whether the given pygame key code is currently pressed."""
+        return key in self.held_keys
+
+    def _active_key_labels(self) -> list[str]:
+        """Return currently held action keys as short display labels."""
+        key_specs = [
+            ("Q", pygame.K_q),
+            ("W", pygame.K_w),
+            ("E", pygame.K_e),
+            ("A", pygame.K_a),
+            ("S", pygame.K_s),
+            ("D", pygame.K_d),
+            ("J", pygame.K_j),
+            ("L", pygame.K_l),
+        ]
+        return [label for label, key in key_specs if self._is_held(key)]
+
+    def _control_status_text(self) -> str:
+        """Summarize why input may not be affecting the current frame."""
+        if self.paused:
+            return "입력 상태: 일시정지 중"
+        if self.result.terminated or self.result.truncated:
+            return "입력 상태: 에피소드 종료로 정지"
+        if self.result.ship.fuel <= 1e-6 and np.any(np.abs(self.last_requested_action) > 0.0):
+            return "입력 상태: 연료 부족으로 0 처리"
+        return "입력 상태: 정상 적용 중"
+
+    @staticmethod
+    def _load_font(size: int) -> pygame.font.Font:
+        """Load a font that can display both Latin text and Korean labels."""
+        candidates = [
+            "Apple SD Gothic Neo",
+            "Noto Sans CJK KR",
+            "NanumGothic",
+            "Malgun Gothic",
+            "Arial Unicode MS",
+            "Arial",
+        ]
+        for name in candidates:
+            font_path = pygame.font.match_font(name)
+            if font_path:
+                return pygame.font.Font(font_path, size)
+        return pygame.font.SysFont(None, size)
+
+    def _build_star_field(self, count: int) -> list[tuple[int, int, tuple[int, int, int]]]:
+        """Generate a deterministic decorative star field for the background."""
+        rng = np.random.default_rng(42)
+        stars: list[tuple[int, int, tuple[int, int, int]]] = []
+        for _ in range(count):
+            x = int(rng.integers(0, self.width))
+            y = int(rng.integers(0, self.height))
+            shade = int(rng.integers(120, 220))
+            stars.append((x, y, (shade, shade, min(255, shade + 20))))
+        return stars
+
+    def _build_tunable_params(self) -> list[TunableParameter]:
+        """Expose the most important scenario knobs to the in-game tuning UI."""
+        params: list[TunableParameter] = [
+            TunableParameter(
+                "global.time_step",
+                "시간 간격",
+                getter=lambda: self.scenario.time_step,
+                setter=lambda value: setattr(self.scenario, "time_step", value),
+                step=0.002,
+                minimum=0.005,
+            ),
+            TunableParameter(
+                "global.boundary",
+                "월드 경계",
+                getter=lambda: self.scenario.world_boundary,
+                setter=lambda value: setattr(self.scenario, "world_boundary", value),
+                step=50.0,
+                minimum=500.0,
+            ),
+            TunableParameter(
+                "sun.radius",
+                "태양 반지름",
+                getter=lambda: self.scenario.sun.radius,
+                setter=lambda value: setattr(self.scenario.sun, "radius", value),
+                step=4.0,
+                minimum=20.0,
+            ),
+            TunableParameter(
+                "sun.gravity_parameter",
+                "태양 중력 파라미터",
+                getter=lambda: self.scenario.sun.gravity_parameter,
+                setter=lambda value: setattr(self.scenario.sun, "gravity_parameter", value),
+                step=500.0,
+                minimum=1.0,
+            ),
+        ]
+        planet_params: list[TunableParameter] = []
+
+        for planet in self.scenario.planets:
+            prefix = planet.name.lower()
+            planet_params.extend(
+                [
+                    TunableParameter(
+                        f"{prefix}.radius",
+                        f"{planet.name} 반지름",
+                        getter=lambda planet=planet: planet.radius,
+                        setter=lambda value, planet=planet: setattr(planet, "radius", value),
+                        step=2.0,
+                        minimum=8.0,
+                    ),
+                    TunableParameter(
+                        f"{prefix}.gravity_parameter",
+                        f"{planet.name} 중력 파라미터",
+                        getter=lambda planet=planet: planet.gravity_parameter,
+                        setter=lambda value, planet=planet: setattr(planet, "gravity_parameter", value),
+                        step=25.0,
+                        minimum=1.0,
+                    ),
+                    TunableParameter(
+                        f"{prefix}.orbit_radius",
+                        f"{planet.name} 공전 반지름",
+                        getter=lambda planet=planet: planet.orbit_radius,
+                        setter=lambda value, planet=planet: setattr(planet, "orbit_radius", value),
+                        step=20.0,
+                        minimum=50.0,
+                    ),
+                    TunableParameter(
+                        f"{prefix}.orbit_period",
+                        f"{planet.name} 공전 주기",
+                        getter=lambda planet=planet: planet.orbit_period,
+                        setter=lambda value, planet=planet: setattr(planet, "orbit_period", value),
+                        step=10.0,
+                        minimum=20.0,
+                    ),
+                    TunableParameter(
+                        f"{prefix}.phase",
+                        f"{planet.name} 초기 위상",
+                        getter=lambda planet=planet: planet.phase,
+                        setter=lambda value, planet=planet: setattr(planet, "phase", value),
+                        step=0.05,
+                    ),
+                    TunableParameter(
+                        f"{prefix}.safe_speed",
+                        f"{planet.name} 안전 착륙 속도",
+                        getter=lambda planet=planet: planet.safe_landing_speed,
+                        setter=lambda value, planet=planet: setattr(planet, "safe_landing_speed", value),
+                        step=0.5,
+                        minimum=1.0,
+                    ),
+                ]
+            )
+
+        ship = self.scenario.ship
+        params.extend(
+            [
+                TunableParameter(
+                    "ship.dry_mass",
+                    "우주선 건조 질량",
+                    getter=lambda: ship.dry_mass,
+                    setter=lambda value: setattr(ship, "dry_mass", value),
+                    step=1.0,
+                    minimum=1.0,
+                ),
+                TunableParameter(
+                    "ship.fuel_capacity",
+                    "연료 용량",
+                    getter=lambda: ship.fuel_capacity,
+                    setter=lambda value: setattr(ship, "fuel_capacity", value),
+                    step=1.0,
+                    minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.fuel_burn_rate",
+                    "연료 소모율",
+                    getter=lambda: ship.fuel_burn_rate,
+                    setter=lambda value: setattr(ship, "fuel_burn_rate", value),
+                    step=0.1,
+                    minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.main_thruster",
+                    "메인 엔진 힘",
+                    getter=lambda: ship.main_thruster_force,
+                    setter=lambda value: setattr(ship, "main_thruster_force", value),
+                    step=2.0,
+                    minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.lateral_thruster",
+                    "사이드 엔진 힘",
+                    getter=lambda: ship.lateral_thruster_force,
+                    setter=lambda value: setattr(ship, "lateral_thruster_force", value),
+                    step=1.0,
+                    minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.offset_force",
+                    "오프셋 엔진 힘",
+                    getter=lambda: ship.offset_thruster_force,
+                    setter=lambda value: setattr(ship, "offset_thruster_force", value),
+                    step=1.0,
+                    minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.offset_torque",
+                    "오프셋 토크",
+                    getter=lambda: ship.offset_thruster_torque,
+                    setter=lambda value: setattr(ship, "offset_thruster_torque", value),
+                    step=0.5,
+                    minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.angular_torque",
+                    "내부 회전 토크",
+                    getter=lambda: ship.angular_thruster_torque,
+                    setter=lambda value: setattr(ship, "angular_thruster_torque", value),
+                    step=0.5,
+                    minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.initial_altitude",
+                    "초기 고도",
+                    getter=lambda: ship.initial_altitude,
+                    setter=lambda value: setattr(ship, "initial_altitude", value),
+                    step=1.0,
+                    minimum=0.0,
+                ),
+            ]
+        )
+        params.extend(planet_params)
+        return params
+
+
+def run_game(config_path: Path, width: int = 1440, height: int = 900) -> None:
+    """Convenience function used by the CLI to launch the pygame sandbox."""
+    SandboxGame(config_path=config_path, width=width, height=height).run()
