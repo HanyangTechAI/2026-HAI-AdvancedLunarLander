@@ -32,23 +32,28 @@
 
 ## 빠른 시작
 
-가상환경 생성 및 설치:
+`uv`로 환경 동기화:
 
 ```bash
-python3 -m venv .venv
-./.venv/bin/python -m pip install -e . pytest
+uv sync
 ```
 
 플레이어블 샌드박스 실행:
 
 ```bash
-./.venv/bin/python -m advanced_lunar_lander play --config configs/default_solar_system.toml
+uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml
+```
+
+종료 조건을 거의 끈 실험실 샌드박스 실행:
+
+```bash
+uv run -m advanced_lunar_lander play --config configs/lab_solar_system.toml
 ```
 
 헤드리스 시뮬레이션 실행:
 
 ```bash
-./.venv/bin/python -m advanced_lunar_lander simulate \
+uv run -m advanced_lunar_lander simulate \
   --config configs/default_solar_system.toml \
   --steps 600 \
   --action "1.0,0.0,0.0,0.0"
@@ -57,13 +62,13 @@ python3 -m venv .venv
 Gymnasium 환경 스모크 테스트:
 
 ```bash
-./.venv/bin/python -m advanced_lunar_lander env-demo --steps 120
+uv run -m advanced_lunar_lander env-demo --steps 120
 ```
 
 테스트 실행:
 
 ```bash
-./.venv/bin/python -m pytest
+uv run pytest
 ```
 
 ## 저장소 구조
@@ -89,10 +94,14 @@ Gymnasium 환경 스모크 테스트:
 ## 사용자 관점 핵심 기능
 
 - 시나리오에 따라 태양 포함 여부와 행성 개수를 바꿀 수 있습니다.
+- `configs/lab_solar_system.toml`로 시간 제한, 충돌 종료, 착륙 종료를 끈 실험실 모드를 바로 실행할 수 있습니다.
 - 우주선은 연속형 4차원 액션으로 조작됩니다.
 - 상태에는 위치, 속도, 가속도, 자세, 각속도, 현재 회전 방향, 다리 2개 접촉 여부, 잔여 연료량이 포함됩니다.
 - 목표 행성까지의 진행과 착륙 성공 여부를 RL 환경과 게임에서 함께 확인할 수 있습니다.
 - 실시간 튜닝 패널과 TOML 설정 파일을 통해 천체별 중력 파라미터와 수치 실험을 빠르게 반복할 수 있습니다.
+- 행성 `phase`를 TOML에서 비워두면 reset 때마다 새 각도로 시작하고, 오른쪽 패널의 `행성 위치 랜덤 시작`으로 전체 랜덤 시작도 켜고 끌 수 있습니다.
+- 오른쪽 패널에서 `성공 시 종료`, `시간 초과 시 종료` 같은 종료 규칙을 바로 켜고 끌 수 있습니다.
+- `Q/E`는 기본적으로 상수 각속도 회전 모드로 동작하고, 패널에서 토크 모드로 바꿔 비교 실험할 수 있습니다.
 - 게임 화면은 전체 태양계 메인 맵과 우주선 확대 추적 inset을 함께 보여줍니다.
 
 ## 조작 요약
@@ -100,7 +109,7 @@ Gymnasium 환경 스모크 테스트:
 - `W/S`: 메인 추력
 - `A/D`: 질량 중심을 지나는 좌우 추력
 - `J/L`: 회전 효과가 섞이는 좌우 추력
-- `Q/E`: 순수 회전 추력
+- `Q/E`: 기본은 상수 각속도 회전, 패널에서 토크 모드로 전환 가능
 - `R`: 리셋
 - `P`: 일시정지
 - `1/2/3`: 카메라 전환
@@ -109,7 +118,8 @@ Gymnasium 환경 스모크 테스트:
 - `T`: 튜닝 패널 보이기/숨기기
 - `방향키 위/아래`: 튜닝 파라미터 선택
 - `방향키 좌/우`: 선택한 값 조정
-- `Shift + 방향키 좌/우`: 큰 폭으로 조정
+- `방향키 좌/우 길게 누르기`: 값이 천천히 가속되며 연속 조정
+- `Shift + 방향키 좌/우`: 더 큰 폭으로 더 빠르게 조정
 - `F5`: 설정 파일 다시 불러오기
 - `F6`: 현재 튜닝 값을 저장
 

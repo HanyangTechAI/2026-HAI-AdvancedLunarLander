@@ -31,7 +31,7 @@ class BodyConfig:
     gravity_parameter: float
     orbit_radius: float
     orbit_period: float
-    phase: float
+    phase: float | None
     color: tuple[int, int, int]
     landing_pad_angle: float
     landing_pad_half_angle: float
@@ -46,6 +46,8 @@ class ShipConfig:
 
     radius: float
     dry_mass: float
+    hull_integrity: float
+    leg_integrity: float
     fuel_capacity: float
     fuel_burn_rate: float
     main_thruster_force: float
@@ -53,6 +55,13 @@ class ShipConfig:
     offset_thruster_force: float
     offset_thruster_torque: float
     angular_thruster_torque: float
+    rotation_control_mode: str
+    constant_rotation_speed: float
+    leg_joint_lower_angle: float
+    leg_joint_upper_angle: float
+    leg_joint_motor_speed: float
+    leg_joint_max_torque: float
+    leg_joint_damping: float
     linear_damping: float
     angular_damping: float
     initial_altitude: float
@@ -71,6 +80,20 @@ class MissionConfig:
 
 
 @dataclass(slots=True)
+class RulesConfig:
+    """Scenario-level runtime rules that control reset and termination behavior."""
+
+    randomize_planet_phases_on_reset: bool = False
+    terminate_on_success: bool = True
+    terminate_on_wrong_body_landing: bool = True
+    terminate_on_hull_failure: bool = True
+    terminate_on_escape: bool = True
+    terminate_on_timeout: bool = True
+    damage_enabled: bool = True
+    landing_hold_time: float = 0.5
+
+
+@dataclass(slots=True)
 class ScenarioConfig:
     """Complete editable scenario definition for one experiment setup."""
 
@@ -79,6 +102,7 @@ class ScenarioConfig:
     max_episode_steps: int
     world_boundary: float
     mission: MissionConfig
+    rules: RulesConfig
     sun: BodyConfig | None
     planets: list[BodyConfig]
     ship: ShipConfig
@@ -101,6 +125,7 @@ class ScenarioConfig:
             self,
             planets=[replace(planet) for planet in self.planets],
             ship=replace(self.ship),
+            rules=replace(self.rules),
             sun=replace(self.sun) if self.sun is not None else None,
             mission=replace(self.mission),
         )
@@ -142,8 +167,13 @@ class ShipState:
     local_velocity: np.ndarray
     local_acceleration: np.ndarray
     leg_contacts: np.ndarray
+    leg_angles: np.ndarray
+    leg_angular_velocities: np.ndarray
+    leg_health: np.ndarray
+    legs_attached: np.ndarray
     fuel: float
     current_mass: float
+    hull_health: float
     last_action: np.ndarray = field(default_factory=lambda: np.zeros(4, dtype=np.float64))
 
 
@@ -160,6 +190,8 @@ class ContactReport:
     safe_tilt: bool
     safe_spin: bool
     landed: bool
+    hull_contact: bool
+    stable_time: float
 
 
 @dataclass(slots=True)

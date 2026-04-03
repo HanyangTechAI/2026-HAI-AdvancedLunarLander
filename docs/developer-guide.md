@@ -54,19 +54,19 @@
 기본 테스트:
 
 ```bash
-./.venv/bin/python -m pytest
+uv run pytest
 ```
 
 환경 스모크:
 
 ```bash
-./.venv/bin/python -m advanced_lunar_lander env-demo --steps 40
+uv run -m advanced_lunar_lander env-demo --steps 40
 ```
 
 시뮬레이터 스모크:
 
 ```bash
-./.venv/bin/python -m advanced_lunar_lander simulate --steps 60 --action "0.8,0.0,0.0,0.0"
+uv run -m advanced_lunar_lander simulate --steps 60 --action "0.8,0.0,0.0,0.0"
 ```
 
 ## 문서 유지 규칙
@@ -75,4 +75,3 @@
 - 하위 시스템 설명은 `docs/`와 각 폴더의 `README.md`에 둡니다.
 - 새 Python 파일을 추가할 때는 모듈 docstring을 반드시 넣습니다.
 - 상태나 액션 정의가 바뀌면 관련 문서를 함께 업데이트합니다.
-

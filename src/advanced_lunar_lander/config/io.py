@@ -10,7 +10,7 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
-from advanced_lunar_lander.sim.models import BodyConfig, MissionConfig, ScenarioConfig, ShipConfig
+from advanced_lunar_lander.sim.models import BodyConfig, MissionConfig, RulesConfig, ScenarioConfig, ShipConfig
 
 
 def _parse_body(data: dict[str, object], legacy_gravity_scale: float | None = None) -> BodyConfig:
@@ -33,7 +33,7 @@ def _parse_body(data: dict[str, object], legacy_gravity_scale: float | None = No
         gravity_parameter=gravity_parameter,
         orbit_radius=float(data.get("orbit_radius", 0.0)),
         orbit_period=float(data.get("orbit_period", 1.0)),
-        phase=float(data.get("phase", 0.0)),
+        phase=float(data["phase"]) if "phase" in data else None,
         color=tuple(int(c) for c in data.get("color", (255, 255, 255))),
         landing_pad_angle=float(data.get("landing_pad_angle", 0.0)),
         landing_pad_half_angle=float(data.get("landing_pad_half_angle", 0.0)),
@@ -55,10 +55,13 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
         raise ValueError("Scenario must define at least one [[planets]] entry.")
     ship_raw = dict(raw["ship"])
     mission_raw = dict(raw["mission"])
+    rules_raw = dict(raw.get("rules", {}))
 
     ship = ShipConfig(
         radius=float(ship_raw["radius"]),
         dry_mass=float(ship_raw["dry_mass"]),
+        hull_integrity=float(ship_raw.get("hull_integrity", 240.0)),
+        leg_integrity=float(ship_raw.get("leg_integrity", 90.0)),
         fuel_capacity=float(ship_raw["fuel_capacity"]),
         fuel_burn_rate=float(ship_raw["fuel_burn_rate"]),
         main_thruster_force=float(ship_raw["main_thruster_force"]),
@@ -66,6 +69,13 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
         offset_thruster_force=float(ship_raw["offset_thruster_force"]),
         offset_thruster_torque=float(ship_raw["offset_thruster_torque"]),
         angular_thruster_torque=float(ship_raw["angular_thruster_torque"]),
+        rotation_control_mode=str(ship_raw.get("rotation_control_mode", "constant")),
+        constant_rotation_speed=float(ship_raw.get("constant_rotation_speed", 1.45)),
+        leg_joint_lower_angle=float(ship_raw.get("leg_joint_lower_angle", 0.24)),
+        leg_joint_upper_angle=float(ship_raw.get("leg_joint_upper_angle", 0.57)),
+        leg_joint_motor_speed=float(ship_raw.get("leg_joint_motor_speed", 0.9)),
+        leg_joint_max_torque=float(ship_raw.get("leg_joint_max_torque", 7.5)),
+        leg_joint_damping=float(ship_raw.get("leg_joint_damping", 1.8)),
         linear_damping=float(ship_raw.get("linear_damping", 0.0)),
         angular_damping=float(ship_raw.get("angular_damping", 0.0)),
         initial_altitude=float(ship_raw.get("initial_altitude", 0.0)),
@@ -79,6 +89,16 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
         source_planet=str(mission_raw["source_planet"]),
         target_planet=str(mission_raw["target_planet"]),
     )
+    rules = RulesConfig(
+        randomize_planet_phases_on_reset=bool(rules_raw.get("randomize_planet_phases_on_reset", False)),
+        terminate_on_success=bool(rules_raw.get("terminate_on_success", True)),
+        terminate_on_wrong_body_landing=bool(rules_raw.get("terminate_on_wrong_body_landing", True)),
+        terminate_on_hull_failure=bool(rules_raw.get("terminate_on_hull_failure", True)),
+        terminate_on_escape=bool(rules_raw.get("terminate_on_escape", True)),
+        terminate_on_timeout=bool(rules_raw.get("terminate_on_timeout", True)),
+        damage_enabled=bool(rules_raw.get("damage_enabled", True)),
+        landing_hold_time=float(rules_raw.get("landing_hold_time", 0.5)),
+    )
 
     return ScenarioConfig(
         name=str(raw.get("name", "Untitled Scenario")),
@@ -86,6 +106,7 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
         max_episode_steps=int(raw.get("max_episode_steps", 3600)),
         world_boundary=float(raw.get("world_boundary", 3000.0)),
         mission=mission,
+        rules=rules,
         sun=sun,
         planets=planets,
         ship=ship,
@@ -105,6 +126,16 @@ def save_scenario(scenario: ScenarioConfig, path: str | Path) -> None:
         "[mission]",
         f'source_planet = "{scenario.mission.source_planet}"',
         f'target_planet = "{scenario.mission.target_planet}"',
+        "",
+        "[rules]",
+        f"randomize_planet_phases_on_reset = {str(scenario.rules.randomize_planet_phases_on_reset).lower()}",
+        f"terminate_on_success = {str(scenario.rules.terminate_on_success).lower()}",
+        f"terminate_on_wrong_body_landing = {str(scenario.rules.terminate_on_wrong_body_landing).lower()}",
+        f"terminate_on_hull_failure = {str(scenario.rules.terminate_on_hull_failure).lower()}",
+        f"terminate_on_escape = {str(scenario.rules.terminate_on_escape).lower()}",
+        f"terminate_on_timeout = {str(scenario.rules.terminate_on_timeout).lower()}",
+        f"damage_enabled = {str(scenario.rules.damage_enabled).lower()}",
+        f"landing_hold_time = {scenario.rules.landing_hold_time}",
     ]
     if scenario.sun is not None:
         lines.extend(["", "[sun]"])
@@ -128,14 +159,13 @@ def _body_to_toml(body: BodyConfig) -> list[str]:
         f"gravity_parameter = {body.gravity_parameter}",
         f"orbit_radius = {body.orbit_radius}",
         f"orbit_period = {body.orbit_period}",
-        f"phase = {body.phase}",
         f"color = [{body.color[0]}, {body.color[1]}, {body.color[2]}]",
         f"landing_pad_angle = {body.landing_pad_angle}",
         f"landing_pad_half_angle = {body.landing_pad_half_angle}",
         f"safe_landing_speed = {body.safe_landing_speed}",
         f"safe_landing_tilt = {body.safe_landing_tilt}",
         f"safe_angular_speed = {body.safe_angular_speed}",
-    ]
+    ] + ([f"phase = {body.phase}"] if body.phase is not None else [])
 
 
 def _ship_to_toml(ship: ShipConfig) -> list[str]:
@@ -143,6 +173,8 @@ def _ship_to_toml(ship: ShipConfig) -> list[str]:
     return [
         f"radius = {ship.radius}",
         f"dry_mass = {ship.dry_mass}",
+        f"hull_integrity = {ship.hull_integrity}",
+        f"leg_integrity = {ship.leg_integrity}",
         f"fuel_capacity = {ship.fuel_capacity}",
         f"fuel_burn_rate = {ship.fuel_burn_rate}",
         f"main_thruster_force = {ship.main_thruster_force}",
@@ -150,6 +182,13 @@ def _ship_to_toml(ship: ShipConfig) -> list[str]:
         f"offset_thruster_force = {ship.offset_thruster_force}",
         f"offset_thruster_torque = {ship.offset_thruster_torque}",
         f"angular_thruster_torque = {ship.angular_thruster_torque}",
+        f'rotation_control_mode = "{ship.rotation_control_mode}"',
+        f"constant_rotation_speed = {ship.constant_rotation_speed}",
+        f"leg_joint_lower_angle = {ship.leg_joint_lower_angle}",
+        f"leg_joint_upper_angle = {ship.leg_joint_upper_angle}",
+        f"leg_joint_motor_speed = {ship.leg_joint_motor_speed}",
+        f"leg_joint_max_torque = {ship.leg_joint_max_torque}",
+        f"leg_joint_damping = {ship.leg_joint_damping}",
         f"linear_damping = {ship.linear_damping}",
         f"angular_damping = {ship.angular_damping}",
         f"initial_altitude = {ship.initial_altitude}",

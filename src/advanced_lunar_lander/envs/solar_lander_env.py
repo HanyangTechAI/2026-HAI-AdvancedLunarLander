@@ -62,6 +62,7 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
         if options and "scenario_path" in options:
             self.scenario = load_scenario(options["scenario_path"]).clone()
             self.simulation = SolarSystemSimulation(self.scenario)
+        self.simulation.set_seed(seed)
         result = self.simulation.reset()
         self._last_target_distance = self._target_surface_distance(result.bodies)
         return self._build_observation(result), self._build_info(result)
@@ -171,8 +172,13 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
                 "angular_acceleration": result.ship.angular_acceleration,
                 "rotation_direction": result.ship.rotation_direction,
                 "leg_contacts": result.ship.leg_contacts.copy(),
+                "leg_angles": result.ship.leg_angles.copy(),
+                "leg_angular_velocities": result.ship.leg_angular_velocities.copy(),
+                "leg_health": result.ship.leg_health.copy(),
+                "legs_attached": result.ship.legs_attached.copy(),
                 "fuel": result.ship.fuel,
                 "current_mass": result.ship.current_mass,
+                "hull_health": result.ship.hull_health,
             },
             "contact": None,
             "bodies": [
@@ -198,6 +204,8 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
                 "safe_tilt": result.contact.safe_tilt,
                 "safe_spin": result.contact.safe_spin,
                 "landed": result.contact.landed,
+                "hull_contact": result.contact.hull_contact,
+                "stable_time": result.contact.stable_time,
             }
         return info
 

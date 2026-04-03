@@ -11,6 +11,5 @@
 ## 실행
 
 ```bash
-./.venv/bin/python -m pytest
+uv run pytest
 ```
-

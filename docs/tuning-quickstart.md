@@ -15,7 +15,7 @@ cd /실제경로/2026-HAI-AdvancedLunarLander
 아래 명령어를 입력합니다.
 
 ```bash
-./.venv/bin/python -m advanced_lunar_lander play --config configs/default_solar_system.toml
+uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml
 ```
 
 창이 뜨면 전체 태양계 화면, 우주선 확대 화면, 오른쪽 튜닝 패널이 함께 보입니다.
@@ -27,10 +27,14 @@ cd /실제경로/2026-HAI-AdvancedLunarLander
 - `T`: 오른쪽 튜닝 패널 켜기/끄기
 - `위/아래 방향키`: 바꿀 변수 선택
 - `좌/우 방향키`: 현재 선택된 값 조정
-- `Shift + 좌/우 방향키`: 값을 더 크게 조정
+- `좌/우 방향키 길게 누르기`: 값이 점점 빨라지며 계속 바뀜
+- `Shift + 좌/우 방향키`: 더 큰 폭으로 더 빠르게 조정
 - `R`: 현재 값으로 시뮬레이션 다시 시작
 - `F5`: 파일에 저장된 값 다시 불러오기
 - `F6`: 지금 화면에서 조정한 값을 현재 TOML 파일에 저장
+- `행성 위치 랜덤 시작`: 리셋할 때 행성 시작 각도를 매번 랜덤으로 바꿀지 선택
+- `성공 시 종료`, `시간 초과 시 종료` 같은 토글: 실험 중 종료 조건을 켜고 끌 수 있음
+- `QE 회전 입력 방식`: `상수 각속도`와 `토크`를 바로 바꿔 비교 가능
 
 ## 4. 조작하면서 같이 보기
 
@@ -56,4 +60,4 @@ cd /실제경로/2026-HAI-AdvancedLunarLander
 
 ## 7. 한 줄 요약
 
-프로젝트 루트에서 `play` 명령으로 실행한 뒤, `방향키`로 값을 바꾸고 `F6`으로 저장하면 됩니다.
+프로젝트 루트에서 `uv run -m advanced_lunar_lander play ...`로 실행한 뒤, `방향키`로 값을 바꾸고 `F6`으로 저장하면 됩니다.
