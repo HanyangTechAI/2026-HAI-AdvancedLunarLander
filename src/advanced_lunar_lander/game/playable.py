@@ -223,6 +223,8 @@ class SandboxGame:
     def _draw_orbits(self, world_rect: pygame.Rect, camera_center: np.ndarray, zoom: float) -> None:
         """Render idealized orbit circles for the planets."""
         for body in self.scenario.planets:
+            if body.orbit_radius <= 1e-6:
+                continue
             orbit_center = self._world_to_screen(np.zeros(2, dtype=np.float64), camera_center, world_rect, zoom)
             orbit_radius = int(max(2.0, body.orbit_radius * zoom))
             pygame.draw.circle(self.screen, (32, 40, 64), orbit_center, orbit_radius, 1)
@@ -927,23 +929,28 @@ class SandboxGame:
                 step=50.0,
                 minimum=500.0,
             ),
-            TunableParameter(
-                "sun.radius",
-                "태양 반지름",
-                getter=lambda: self.scenario.sun.radius,
-                setter=lambda value: setattr(self.scenario.sun, "radius", value),
-                step=4.0,
-                minimum=20.0,
-            ),
-            TunableParameter(
-                "sun.gravity_parameter",
-                "태양 중력 파라미터",
-                getter=lambda: self.scenario.sun.gravity_parameter,
-                setter=lambda value: setattr(self.scenario.sun, "gravity_parameter", value),
-                step=500.0,
-                minimum=1.0,
-            ),
         ]
+        if self.scenario.sun is not None:
+            params.extend(
+                [
+                    TunableParameter(
+                        "sun.radius",
+                        "태양 반지름",
+                        getter=lambda: self.scenario.sun.radius,
+                        setter=lambda value: setattr(self.scenario.sun, "radius", value),
+                        step=4.0,
+                        minimum=20.0,
+                    ),
+                    TunableParameter(
+                        "sun.gravity_parameter",
+                        "태양 중력 파라미터",
+                        getter=lambda: self.scenario.sun.gravity_parameter,
+                        setter=lambda value: setattr(self.scenario.sun, "gravity_parameter", value),
+                        step=500.0,
+                        minimum=1.0,
+                    ),
+                ]
+            )
         planet_params: list[TunableParameter] = []
 
         for planet in self.scenario.planets:

@@ -49,8 +49,10 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
     raw = tomllib.loads(file_path.read_text(encoding="utf-8"))
     legacy_gravity_scale = float(raw["gravitational_constant"]) if "gravitational_constant" in raw else None
 
-    sun = _parse_body(dict(raw["sun"]), legacy_gravity_scale)
-    planets = [_parse_body(dict(item), legacy_gravity_scale) for item in raw["planets"]]
+    sun = _parse_body(dict(raw["sun"]), legacy_gravity_scale) if "sun" in raw else None
+    planets = [_parse_body(dict(item), legacy_gravity_scale) for item in raw.get("planets", [])]
+    if not planets:
+        raise ValueError("Scenario must define at least one [[planets]] entry.")
     ship_raw = dict(raw["ship"])
     mission_raw = dict(raw["mission"])
 
@@ -103,10 +105,10 @@ def save_scenario(scenario: ScenarioConfig, path: str | Path) -> None:
         "[mission]",
         f'source_planet = "{scenario.mission.source_planet}"',
         f'target_planet = "{scenario.mission.target_planet}"',
-        "",
-        "[sun]",
     ]
-    lines.extend(_body_to_toml(scenario.sun))
+    if scenario.sun is not None:
+        lines.extend(["", "[sun]"])
+        lines.extend(_body_to_toml(scenario.sun))
     lines.extend(["", "[ship]"])
     lines.extend(_ship_to_toml(scenario.ship))
 

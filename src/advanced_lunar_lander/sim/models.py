@@ -79,14 +79,14 @@ class ScenarioConfig:
     max_episode_steps: int
     world_boundary: float
     mission: MissionConfig
-    sun: BodyConfig
+    sun: BodyConfig | None
     planets: list[BodyConfig]
     ship: ShipConfig
     source_path: Path | None = None
 
     def all_bodies(self) -> list[BodyConfig]:
-        """Return the sun followed by every planet."""
-        return [self.sun, *self.planets]
+        """Return every celestial body included in the current scenario."""
+        return ([self.sun] if self.sun is not None else []) + self.planets
 
     def get_body(self, name: str) -> BodyConfig:
         """Look up a body by name from the current scenario definition."""
@@ -101,7 +101,7 @@ class ScenarioConfig:
             self,
             planets=[replace(planet) for planet in self.planets],
             ship=replace(self.ship),
-            sun=replace(self.sun),
+            sun=replace(self.sun) if self.sun is not None else None,
             mission=replace(self.mission),
         )
 

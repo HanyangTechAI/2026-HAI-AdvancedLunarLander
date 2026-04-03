@@ -1,0 +1,71 @@
+name = "Sunless Orbit Cluster"
+time_step = 0.0333333333
+max_episode_steps = 3600
+world_boundary = 2200.0
+
+[mission]
+source_planet = "Iris"
+target_planet = "Moss"
+
+[[planets]]
+name = "Iris"
+kind = "planet"
+radius = 34.0
+gravity_parameter = 540.0
+orbit_radius = 360.0
+orbit_period = 220.0
+phase = 0.1
+color = [255, 140, 150]
+landing_pad_angle = 2.5
+landing_pad_half_angle = 0.22
+safe_landing_speed = 17.0
+safe_landing_tilt = 0.45
+safe_angular_speed = 1.1
+
+[[planets]]
+name = "Moss"
+kind = "planet"
+radius = 46.0
+gravity_parameter = 760.0
+orbit_radius = 650.0
+orbit_period = 410.0
+phase = 1.8
+color = [125, 220, 135]
+landing_pad_angle = -1.1
+landing_pad_half_angle = 0.18
+safe_landing_speed = 18.0
+safe_landing_tilt = 0.42
+safe_angular_speed = 1.0
+
+[[planets]]
+name = "Vanta"
+kind = "planet"
+radius = 58.0
+gravity_parameter = 980.0
+orbit_radius = 980.0
+orbit_period = 690.0
+phase = 2.7
+color = [120, 150, 255]
+landing_pad_angle = 0.4
+landing_pad_half_angle = 0.16
+safe_landing_speed = 18.5
+safe_landing_tilt = 0.4
+safe_angular_speed = 0.95
+
+[ship]
+radius = 8.0
+dry_mass = 12.0
+fuel_capacity = 1400.0
+fuel_burn_rate = 1.3
+main_thruster_force = 110.0
+lateral_thruster_force = 48.0
+offset_thruster_force = 36.0
+offset_thruster_torque = 14.0
+angular_thruster_torque = 28.0
+linear_damping = 0.01
+angular_damping = 0.03
+initial_altitude = 14.0
+initial_surface_offset = 0.0
+initial_angle_offset = 0.0
+initial_relative_velocity = [0.0, 0.0]
+color = [240, 245, 250]
