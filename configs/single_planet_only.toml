@@ -1,0 +1,41 @@
+name = "Single Planet Lander"
+time_step = 0.0333333333
+max_episode_steps = 2400
+world_boundary = 900.0
+
+[mission]
+source_planet = "Haven"
+target_planet = "Haven"
+
+[[planets]]
+name = "Haven"
+kind = "planet"
+radius = 52.0
+gravity_parameter = 820.0
+orbit_radius = 0.0
+orbit_period = 1.0
+phase = 0.0
+color = [120, 210, 255]
+landing_pad_angle = 1.8
+landing_pad_half_angle = 0.28
+safe_landing_speed = 17.0
+safe_landing_tilt = 0.45
+safe_angular_speed = 1.0
+
+[ship]
+radius = 8.0
+dry_mass = 12.0
+fuel_capacity = 1400.0
+fuel_burn_rate = 1.3
+main_thruster_force = 110.0
+lateral_thruster_force = 48.0
+offset_thruster_force = 36.0
+offset_thruster_torque = 14.0
+angular_thruster_torque = 28.0
+linear_damping = 0.01
+angular_damping = 0.03
+initial_altitude = 18.0
+initial_surface_offset = 0.0
+initial_angle_offset = 0.0
+initial_relative_velocity = [0.0, 0.0]
+color = [240, 245, 250]

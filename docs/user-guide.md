@@ -8,6 +8,7 @@
 - 헤드리스 시뮬레이션으로 반복 실험을 할 수 있습니다.
 - 강화학습 환경으로 상태와 보상을 받을 수 있습니다.
 - 행성 반지름, 중력 파라미터, 궤도 반지름, 우주선 추력 같은 값을 실시간으로 바꿔볼 수 있습니다.
+- 태양이 있는 버전, 태양이 없는 버전, 행성 하나만 있는 버전을 설정 파일로 바꿔가며 실행할 수 있습니다.
 
 ## 설치
 
@@ -22,6 +23,18 @@ python3 -m venv .venv
 
 ```bash
 ./.venv/bin/python -m advanced_lunar_lander play --config configs/default_solar_system.toml
+```
+
+태양 없는 버전:
+
+```bash
+./.venv/bin/python -m advanced_lunar_lander play --config configs/sunless_orbits.toml
+```
+
+행성 하나만 있는 버전:
+
+```bash
+./.venv/bin/python -m advanced_lunar_lander play --config configs/single_planet_only.toml
 ```
 
 헤드리스 시뮬레이션:
@@ -57,11 +70,13 @@ Gym 환경 점검:
 ## 어떤 파일을 수정하면 되는가
 
 일반 사용자가 가장 자주 손대는 파일은 [`configs/default_solar_system.toml`](/Users/younhj/Desktop/Projects/2026-HAI-AdvancedLunarLander/configs/default_solar_system.toml)입니다.
+태양 없는 실험은 [`configs/sunless_orbits.toml`](/Users/younhj/Desktop/Projects/2026-HAI-AdvancedLunarLander/configs/sunless_orbits.toml), 단일 행성 실험은 [`configs/single_planet_only.toml`](/Users/younhj/Desktop/Projects/2026-HAI-AdvancedLunarLander/configs/single_planet_only.toml)을 시작점으로 쓰면 됩니다.
 
 여기서 바꿀 수 있는 대표 값:
 
 - 태양 중력 파라미터와 반지름
 - 각 행성의 반지름, 중력 파라미터, 공전 반지름, 공전 주기, 착륙 허용 속도
+- 각 행성의 이름과 색상
 - 우주선 질량, 연료량, 추력, 회전 토크
 - 시간 간격과 월드 경계
 

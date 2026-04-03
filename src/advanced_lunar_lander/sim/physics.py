@@ -105,14 +105,16 @@ class SolarSystemSimulation:
         return self.scenario.ship.dry_mass
 
     def body_states_at(self, time_value: float) -> list[BodyState]:
-        """Evaluate the sun and planet states at an arbitrary simulation time."""
-        states = [
-            BodyState(
-                config=self.scenario.sun,
-                position=np.zeros(2, dtype=np.float64),
-                velocity=np.zeros(2, dtype=np.float64),
+        """Evaluate every configured body state at an arbitrary simulation time."""
+        states: list[BodyState] = []
+        if self.scenario.sun is not None:
+            states.append(
+                BodyState(
+                    config=self.scenario.sun,
+                    position=np.zeros(2, dtype=np.float64),
+                    velocity=np.zeros(2, dtype=np.float64),
+                )
             )
-        ]
         for body in self.scenario.planets:
             angle = body.phase + (tau * time_value / max(body.orbit_period, EPSILON))
             angular_speed = tau / max(body.orbit_period, EPSILON)
