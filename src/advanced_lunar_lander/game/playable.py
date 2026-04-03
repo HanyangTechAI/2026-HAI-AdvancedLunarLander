@@ -32,6 +32,8 @@ class TunableParameter:
     setter: Callable[[float], None]
     step: float
     minimum: float | None = None
+    maximum: float | None = None
+    formatter: Callable[[float], str] | None = None
 
     def value(self) -> float:
         return float(self.getter())
@@ -40,7 +42,14 @@ class TunableParameter:
         next_value = self.value() + delta
         if self.minimum is not None:
             next_value = max(self.minimum, next_value)
+        if self.maximum is not None:
+            next_value = min(self.maximum, next_value)
         self.setter(next_value)
+
+    def display_value(self) -> str:
+        if self.formatter is not None:
+            return self.formatter(self.value())
+        return f"{self.value():.3f}"
 
 
 @dataclass(slots=True)
@@ -88,6 +97,9 @@ class SandboxGame:
         self.last_requested_action = np.zeros(4, dtype=np.float64)
         self.last_applied_action = np.zeros(4, dtype=np.float64)
         self.current_fps = 0.0
+        self._panel_adjust_direction = 0
+        self._panel_adjust_hold_time = 0.0
+        self._panel_adjust_accumulator = 0.0
 
     def run(self) -> None:
         """Run the main pygame event and simulation loop until the window closes."""
@@ -105,8 +117,11 @@ class SandboxGame:
                     self.held_keys.discard(event.key)
                 elif hasattr(pygame, "WINDOWFOCUSLOST") and event.type == pygame.WINDOWFOCUSLOST:
                     self.held_keys.clear()
+                    self._reset_panel_adjust_repeat()
             if not running:
                 break
+
+            self._update_panel_adjustment(dt)
 
             requested_action = self._current_action()
             applied_action = np.zeros(4, dtype=np.float64)
@@ -128,7 +143,6 @@ class SandboxGame:
 
     def _handle_keydown(self, event: pygame.event.Event) -> bool:
         """Handle one-shot key events such as reset, camera changes, and tuning."""
-        multiplier = 5.0 if event.mod & pygame.KMOD_SHIFT else 1.0
 
         if event.key == pygame.K_ESCAPE:
             return False
@@ -165,15 +179,9 @@ class SandboxGame:
         elif self.show_panel and event.key == pygame.K_DOWN:
             self.selected_param = (self.selected_param + 1) % len(self.tunable_params)
         elif self.show_panel and event.key == pygame.K_LEFT:
-            self.tunable_params[self.selected_param].apply_delta(
-                -self.tunable_params[self.selected_param].step * multiplier
-            )
-            self._rebuild_for_scenario(f"Adjusted {self.tunable_params[self.selected_param].label}")
+            self._adjust_selected_param(-1)
         elif self.show_panel and event.key == pygame.K_RIGHT:
-            self.tunable_params[self.selected_param].apply_delta(
-                self.tunable_params[self.selected_param].step * multiplier
-            )
-            self._rebuild_for_scenario(f"Adjusted {self.tunable_params[self.selected_param].label}")
+            self._adjust_selected_param(+1)
         return True
 
     def _current_action(self) -> np.ndarray:
@@ -285,6 +293,8 @@ class SandboxGame:
             pygame.draw.line(self.screen, (255, 188, 110), ship_center, nose, 2)
 
         for index, (anchor, tip) in enumerate(self.simulation.leg_segments()):
+            if self.result.ship.legs_attached[index] <= 0.5:
+                continue
             color = (123, 245, 144) if self.result.ship.leg_contacts[index] else (200, 200, 215)
             pygame.draw.line(
                 self.screen,
@@ -366,6 +376,7 @@ class SandboxGame:
             f"시나리오: {self.scenario.name}",
             f"상태: {self.result.status}",
             f"임무: {self.scenario.mission.source_planet} -> {self.scenario.mission.target_planet}",
+            f"QE 회전 모드: {'상수 각속도' if self.scenario.ship.rotation_control_mode == 'constant' else '토크'}",
             f"시간: {self.result.elapsed_time:7.2f}s",
             f"속도 x/y: {velocity[0]:+7.2f}, {velocity[1]:+7.2f}",
             f"속도 크기: {speed:7.2f}",
@@ -374,8 +385,12 @@ class SandboxGame:
             f"각속도: {angular_velocity:+7.3f} / 크기 {abs(angular_velocity):7.3f}",
             f"각가속도: {angular_acceleration:+7.3f} / 크기 {abs(angular_acceleration):7.3f}",
             f"연료: {self.result.ship.fuel:7.2f}",
+            f"몸체 체력: {self.result.ship.hull_health:7.2f}",
+            f"다리 체력: {self.result.ship.leg_health[0]:6.1f}, {self.result.ship.leg_health[1]:6.1f}",
+            f"다리 각도: {self.result.ship.leg_angles[0]:5.2f}, {self.result.ship.leg_angles[1]:5.2f}",
+            f"다리 각속도: {self.result.ship.leg_angular_velocities[0]:+5.2f}, {self.result.ship.leg_angular_velocities[1]:+5.2f}",
             f"회전 방향: {self.result.ship.rotation_direction:+.0f}",
-            f"다리 접촉: {int(self.result.ship.leg_contacts[0])}, {int(self.result.ship.leg_contacts[1])}",
+            f"다리 접촉/부착: {int(self.result.ship.leg_contacts[0])}/{int(self.result.ship.legs_attached[0])}, {int(self.result.ship.leg_contacts[1])}/{int(self.result.ship.legs_attached[1])}",
             f"목표 표면 거리: {target_distance:7.2f}",
             f"카메라: {self.camera_mode} / 메인 줌: {self.zoom:.2f}",
             f"확대 뷰 줌: {max(3.0, self.focus_zoom, self.zoom * 12.0):.2f}",
@@ -396,6 +411,7 @@ class SandboxGame:
             "W/S 메인, A/D 측면, J/L 오프셋, Q/E 회전",
             "R 리셋, P 일시정지, 1/2/3 카메라, Z/X 줌",
             "T 패널, F5 다시 불러오기, F6 저장",
+            "좌/우 길게 누르면 값이 점점 빨라집니다",
         ]
         y = world_rect.height - 108
         for line in control_text:
@@ -496,7 +512,7 @@ class SandboxGame:
             param = self.tunable_params[index]
             active = index == self.selected_param
             color = (255, 244, 156) if active else (225, 228, 236)
-            label = f"{param.display_label}: {param.value():.3f}"
+            label = f"{param.display_label}: {param.display_value()}"
             text = self.small_font.render(label, True, color)
             if active:
                 pygame.draw.rect(
@@ -758,7 +774,7 @@ class SandboxGame:
         return (
             up * action[0] * ship.main_thruster_force
             + right * action[1] * ship.lateral_thruster_force
-            + right * action[2] * ship.offset_thruster_force
+            - right * action[2] * ship.offset_thruster_force
         )
 
     def _force_vectors(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -787,7 +803,7 @@ class SandboxGame:
             self._spawn_particle_burst(origin, direction, up, abs(action[1]), radius_scale=0.26)
 
         if abs(action[2]) > 0.05:
-            direction = -right * np.sign(action[2])
+            direction = right * np.sign(action[2])
             origin = ship_position + up * (radius * 0.4) - direction * (radius * 0.9)
             self._spawn_particle_burst(origin, direction, up, abs(action[2]), radius_scale=0.24)
 
@@ -858,6 +874,59 @@ class SandboxGame:
         """Return whether the given pygame key code is currently pressed."""
         return key in self.held_keys
 
+    def _is_shift_held(self) -> bool:
+        """Return whether either shift key is currently pressed."""
+        return self._is_held(pygame.K_LSHIFT) or self._is_held(pygame.K_RSHIFT)
+
+    def _adjust_selected_param(self, direction: int, repeat_mode: bool = False) -> None:
+        """Apply one parameter nudge and rebuild the simulation from the new value."""
+        if not self.show_panel or not self.tunable_params:
+            return
+        magnitude = 4.0 if self._is_shift_held() else 1.0
+        self.tunable_params[self.selected_param].apply_delta(
+            direction * self.tunable_params[self.selected_param].step * magnitude
+        )
+        if not repeat_mode:
+            self._panel_adjust_direction = direction
+            self._panel_adjust_hold_time = 0.0
+            self._panel_adjust_accumulator = 0.0
+        self._rebuild_for_scenario(f"Adjusted {self.tunable_params[self.selected_param].label}")
+
+    def _update_panel_adjustment(self, dt: float) -> None:
+        """Repeat left/right parameter nudges while the key is held, with acceleration."""
+        if not self.show_panel or not self.tunable_params:
+            self._reset_panel_adjust_repeat()
+            return
+        direction = int(self._is_held(pygame.K_RIGHT)) - int(self._is_held(pygame.K_LEFT))
+        if direction == 0:
+            self._reset_panel_adjust_repeat()
+            return
+        if direction != self._panel_adjust_direction:
+            self._panel_adjust_direction = direction
+            self._panel_adjust_hold_time = 0.0
+            self._panel_adjust_accumulator = 0.0
+            return
+
+        self._panel_adjust_hold_time += dt
+        initial_delay = 0.35 if not self._is_shift_held() else 0.18
+        if self._panel_adjust_hold_time < initial_delay:
+            return
+
+        elapsed_repeat = self._panel_adjust_hold_time - initial_delay
+        repeat_rate = 4.0 + min(18.0, elapsed_repeat * 14.0)
+        if self._is_shift_held():
+            repeat_rate *= 1.8
+        self._panel_adjust_accumulator += repeat_rate * dt
+        while self._panel_adjust_accumulator >= 1.0:
+            self._panel_adjust_accumulator -= 1.0
+            self._adjust_selected_param(direction, repeat_mode=True)
+
+    def _reset_panel_adjust_repeat(self) -> None:
+        """Clear the held-key repeat state used by the tuning panel."""
+        self._panel_adjust_direction = 0
+        self._panel_adjust_hold_time = 0.0
+        self._panel_adjust_accumulator = 0.0
+
     def _active_key_labels(self) -> list[str]:
         """Return currently held action keys as short display labels."""
         key_specs = [
@@ -912,7 +981,87 @@ class SandboxGame:
 
     def _build_tunable_params(self) -> list[TunableParameter]:
         """Expose the most important scenario knobs to the in-game tuning UI."""
+        rules = self.scenario.rules
+        toggle_formatter = lambda value: "켜짐" if value >= 0.5 else "꺼짐"
         params: list[TunableParameter] = [
+            TunableParameter(
+                "rules.randomize_planet_phases",
+                "행성 위치 랜덤 시작",
+                getter=lambda: 1.0 if rules.randomize_planet_phases_on_reset else 0.0,
+                setter=lambda value: setattr(rules, "randomize_planet_phases_on_reset", value >= 0.5),
+                step=1.0,
+                minimum=0.0,
+                maximum=1.0,
+                formatter=toggle_formatter,
+            ),
+            TunableParameter(
+                "rules.terminate_on_success",
+                "성공 시 종료",
+                getter=lambda: 1.0 if rules.terminate_on_success else 0.0,
+                setter=lambda value: setattr(rules, "terminate_on_success", value >= 0.5),
+                step=1.0,
+                minimum=0.0,
+                maximum=1.0,
+                formatter=toggle_formatter,
+            ),
+            TunableParameter(
+                "rules.terminate_on_wrong_body_landing",
+                "오착륙 시 종료",
+                getter=lambda: 1.0 if rules.terminate_on_wrong_body_landing else 0.0,
+                setter=lambda value: setattr(rules, "terminate_on_wrong_body_landing", value >= 0.5),
+                step=1.0,
+                minimum=0.0,
+                maximum=1.0,
+                formatter=toggle_formatter,
+            ),
+            TunableParameter(
+                "rules.terminate_on_hull_failure",
+                "몸체 파손 시 종료",
+                getter=lambda: 1.0 if rules.terminate_on_hull_failure else 0.0,
+                setter=lambda value: setattr(rules, "terminate_on_hull_failure", value >= 0.5),
+                step=1.0,
+                minimum=0.0,
+                maximum=1.0,
+                formatter=toggle_formatter,
+            ),
+            TunableParameter(
+                "rules.terminate_on_escape",
+                "경계 이탈 시 종료",
+                getter=lambda: 1.0 if rules.terminate_on_escape else 0.0,
+                setter=lambda value: setattr(rules, "terminate_on_escape", value >= 0.5),
+                step=1.0,
+                minimum=0.0,
+                maximum=1.0,
+                formatter=toggle_formatter,
+            ),
+            TunableParameter(
+                "rules.terminate_on_timeout",
+                "시간 초과 시 종료",
+                getter=lambda: 1.0 if rules.terminate_on_timeout else 0.0,
+                setter=lambda value: setattr(rules, "terminate_on_timeout", value >= 0.5),
+                step=1.0,
+                minimum=0.0,
+                maximum=1.0,
+                formatter=toggle_formatter,
+            ),
+            TunableParameter(
+                "rules.damage_enabled",
+                "충돌 데미지 사용",
+                getter=lambda: 1.0 if rules.damage_enabled else 0.0,
+                setter=lambda value: setattr(rules, "damage_enabled", value >= 0.5),
+                step=1.0,
+                minimum=0.0,
+                maximum=1.0,
+                formatter=toggle_formatter,
+            ),
+            TunableParameter(
+                "rules.landing_hold_time",
+                "착륙 안정 시간",
+                getter=lambda: rules.landing_hold_time,
+                setter=lambda value: setattr(rules, "landing_hold_time", value),
+                step=0.05,
+                minimum=0.0,
+            ),
             TunableParameter(
                 "global.time_step",
                 "시간 간격",
@@ -992,9 +1141,10 @@ class SandboxGame:
                     TunableParameter(
                         f"{prefix}.phase",
                         f"{planet.name} 초기 위상",
-                        getter=lambda planet=planet: planet.phase,
+                        getter=lambda planet=planet: planet.phase if planet.phase is not None else 0.0,
                         setter=lambda value, planet=planet: setattr(planet, "phase", value),
                         step=0.05,
+                        formatter=lambda value, planet=planet: "랜덤" if planet.phase is None else f"{value:.3f}",
                     ),
                     TunableParameter(
                         f"{prefix}.safe_speed",
@@ -1017,6 +1167,86 @@ class SandboxGame:
                     setter=lambda value: setattr(ship, "dry_mass", value),
                     step=1.0,
                     minimum=1.0,
+                ),
+                TunableParameter(
+                    "ship.hull_integrity",
+                    "몸체 내구도",
+                    getter=lambda: ship.hull_integrity,
+                    setter=lambda value: setattr(ship, "hull_integrity", value),
+                    step=10.0,
+                    minimum=1.0,
+                ),
+                TunableParameter(
+                    "ship.leg_integrity",
+                    "다리 내구도",
+                    getter=lambda: ship.leg_integrity,
+                    setter=lambda value: setattr(ship, "leg_integrity", value),
+                    step=5.0,
+                    minimum=1.0,
+                ),
+                TunableParameter(
+                    "ship.rotation_control_mode",
+                    "QE 회전 입력 방식",
+                    getter=lambda: 0.0 if ship.rotation_control_mode == "constant" else 1.0,
+                    setter=lambda value: setattr(
+                        ship,
+                        "rotation_control_mode",
+                        "constant" if value < 0.5 else "torque",
+                    ),
+                    step=1.0,
+                    minimum=0.0,
+                    maximum=1.0,
+                    formatter=lambda value: "상수 각속도" if value < 0.5 else "토크",
+                ),
+                TunableParameter(
+                    "ship.constant_rotation_speed",
+                    "QE 목표 각속도",
+                    getter=lambda: ship.constant_rotation_speed,
+                    setter=lambda value: setattr(ship, "constant_rotation_speed", value),
+                    step=0.05,
+                    minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.leg_joint_lower_angle",
+                    "다리 최소 각도",
+                    getter=lambda: ship.leg_joint_lower_angle,
+                    setter=lambda value: setattr(ship, "leg_joint_lower_angle", value),
+                    step=0.02,
+                    minimum=0.05,
+                    maximum=max(ship.leg_joint_upper_angle - 0.02, 0.07),
+                ),
+                TunableParameter(
+                    "ship.leg_joint_upper_angle",
+                    "다리 최대 각도",
+                    getter=lambda: ship.leg_joint_upper_angle,
+                    setter=lambda value: setattr(ship, "leg_joint_upper_angle", value),
+                    step=0.02,
+                    minimum=max(ship.leg_joint_lower_angle + 0.02, 0.07),
+                    maximum=1.4,
+                ),
+                TunableParameter(
+                    "ship.leg_joint_motor_speed",
+                    "다리 복원 속도",
+                    getter=lambda: ship.leg_joint_motor_speed,
+                    setter=lambda value: setattr(ship, "leg_joint_motor_speed", value),
+                    step=0.05,
+                    minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.leg_joint_max_torque",
+                    "다리 최대 토크",
+                    getter=lambda: ship.leg_joint_max_torque,
+                    setter=lambda value: setattr(ship, "leg_joint_max_torque", value),
+                    step=0.5,
+                    minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.leg_joint_damping",
+                    "다리 감쇠",
+                    getter=lambda: ship.leg_joint_damping,
+                    setter=lambda value: setattr(ship, "leg_joint_damping", value),
+                    step=0.1,
+                    minimum=0.0,
                 ),
                 TunableParameter(
                     "ship.fuel_capacity",

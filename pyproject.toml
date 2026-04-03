@@ -14,8 +14,16 @@ dependencies = [
   "pygame>=2.6.0",
 ]
 
+[dependency-groups]
+dev = [
+  "pytest>=7.4.0",
+]
+
 [project.scripts]
 advanced-lunar-lander = "advanced_lunar_lander.cli:main"
+
+[tool.uv]
+default-groups = ["dev"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}
@@ -26,4 +34,3 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
-

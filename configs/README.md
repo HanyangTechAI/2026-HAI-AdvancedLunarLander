@@ -24,3 +24,24 @@
   태양 없이 공전하는 행성들만 있는 버전
 - [`single_planet_only.toml`](/Users/younhj/Desktop/Projects/2026-HAI-AdvancedLunarLander/configs/single_planet_only.toml)
   행성 하나만 있는 단일 착륙 버전
+- [`lab_solar_system.toml`](/Users/younhj/Desktop/Projects/2026-HAI-AdvancedLunarLander/configs/lab_solar_system.toml)
+  시간 제한, 충돌 종료, 착륙 종료를 끈 실험실 버전
+
+행성 시작 각도는 `phase`로 고정할 수 있습니다.
+
+- `phase`를 쓰면 그 각도로 시작합니다.
+- `phase`를 아예 빼면 reset 때마다 새 각도를 뽑습니다.
+- 게임 패널의 `행성 위치 랜덤 시작`을 켜면 `phase`가 있어도 모든 행성을 매번 랜덤 시작으로 덮어씁니다.
+
+`[rules]` 섹션에서는 종료 조건을 제어할 수 있습니다.
+
+- `terminate_on_success`
+- `terminate_on_wrong_body_landing`
+- `terminate_on_hull_failure`
+- `terminate_on_escape`
+- `terminate_on_timeout`
+
+`[ship]` 섹션에서는 `Q/E` 회전 입력 방식도 바꿀 수 있습니다.
+
+- `rotation_control_mode = "constant"`: 누르는 동안 일정 각속도로 회전
+- `rotation_control_mode = "torque"`: 각가속도 토크를 누적

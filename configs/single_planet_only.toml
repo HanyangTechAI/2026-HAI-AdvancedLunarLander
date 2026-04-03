@@ -7,6 +7,16 @@ world_boundary = 900.0
 source_planet = "Haven"
 target_planet = "Haven"
 
+[rules]
+randomize_planet_phases_on_reset = false
+terminate_on_success = true
+terminate_on_wrong_body_landing = true
+terminate_on_hull_failure = true
+terminate_on_escape = true
+terminate_on_timeout = true
+damage_enabled = true
+landing_hold_time = 0.5
+
 [[planets]]
 name = "Haven"
 kind = "planet"
@@ -25,6 +35,8 @@ safe_angular_speed = 1.0
 [ship]
 radius = 8.0
 dry_mass = 12.0
+hull_integrity = 240.0
+leg_integrity = 90.0
 fuel_capacity = 1400.0
 fuel_burn_rate = 1.3
 main_thruster_force = 110.0
@@ -32,6 +44,13 @@ lateral_thruster_force = 48.0
 offset_thruster_force = 36.0
 offset_thruster_torque = 14.0
 angular_thruster_torque = 28.0
+rotation_control_mode = "constant"
+constant_rotation_speed = 1.45
+leg_joint_lower_angle = 0.24
+leg_joint_upper_angle = 0.57
+leg_joint_motor_speed = 0.9
+leg_joint_max_torque = 7.5
+leg_joint_damping = 1.8
 linear_damping = 0.01
 angular_damping = 0.03
 initial_altitude = 18.0
