@@ -45,3 +45,8 @@
 
 - `rotation_control_mode = "constant"`: 누르는 동안 일정 각속도로 회전
 - `rotation_control_mode = "torque"`: 각가속도 토크를 누적
+
+참고:
+
+- `rotation_control_mode`는 `uv run -m advanced_lunar_lander play --control-scheme qe ...`로 실행했을 때의 `Q/E` 입력에 적용됩니다.
+- `uv run -m advanced_lunar_lander play --control-scheme jl ...`로 실행하면 조작키는 `WASDJL`만 활성화되고 `Q/E`는 비활성화됩니다.

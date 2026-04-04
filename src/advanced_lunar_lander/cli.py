@@ -29,6 +29,7 @@ def main() -> None:
     play_parser.add_argument("--config", type=Path, default=_default_config_path())
     play_parser.add_argument("--width", type=int, default=1440)
     play_parser.add_argument("--height", type=int, default=900)
+    play_parser.add_argument("--control-scheme", choices=("qe", "jl"), default="qe")
 
     sim_parser = subparsers.add_parser("simulate", help="Run a headless deterministic rollout")
     sim_parser.add_argument("--config", type=Path, default=_default_config_path())
@@ -45,7 +46,12 @@ def main() -> None:
     if args.command == "play":
         from advanced_lunar_lander.game.playable import run_game
 
-        run_game(config_path=args.config, width=args.width, height=args.height)
+        run_game(
+            config_path=args.config,
+            width=args.width,
+            height=args.height,
+            control_scheme=args.control_scheme,
+        )
         return
 
     if args.command == "simulate":
