@@ -10,7 +10,7 @@ This module is intentionally opinionated toward experimentation:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import cos, sin
+from math import cos, floor, log10, sin
 from pathlib import Path
 from typing import Callable
 
@@ -46,6 +46,13 @@ class TunableParameter:
             next_value = min(self.maximum, next_value)
         self.setter(next_value)
 
+    def nudge_step(self) -> float:
+        """Return the smallest practical single-tap adjustment unit for the parameter."""
+        magnitude = abs(self.step)
+        if magnitude <= 0.0:
+            return 0.0
+        return 10.0 ** floor(log10(magnitude))
+
     def display_value(self) -> str:
         if self.formatter is not None:
             return self.formatter(self.value())
@@ -64,10 +71,39 @@ class EngineParticle:
     color: tuple[int, int, int]
 
 
+KEY_SCANCODES: dict[int, int] = {
+    pygame.K_ESCAPE: pygame.KSCAN_ESCAPE,
+    pygame.K_r: pygame.KSCAN_R,
+    pygame.K_p: pygame.KSCAN_P,
+    pygame.K_t: pygame.KSCAN_T,
+    pygame.K_F5: pygame.KSCAN_F5,
+    pygame.K_F6: pygame.KSCAN_F6,
+    pygame.K_1: pygame.KSCAN_1,
+    pygame.K_2: pygame.KSCAN_2,
+    pygame.K_3: pygame.KSCAN_3,
+    pygame.K_z: pygame.KSCAN_Z,
+    pygame.K_x: pygame.KSCAN_X,
+    pygame.K_UP: pygame.KSCAN_UP,
+    pygame.K_DOWN: pygame.KSCAN_DOWN,
+    pygame.K_LEFT: pygame.KSCAN_LEFT,
+    pygame.K_RIGHT: pygame.KSCAN_RIGHT,
+    pygame.K_LSHIFT: pygame.KSCAN_LSHIFT,
+    pygame.K_RSHIFT: pygame.KSCAN_RSHIFT,
+    pygame.K_w: pygame.KSCAN_W,
+    pygame.K_a: pygame.KSCAN_A,
+    pygame.K_s: pygame.KSCAN_S,
+    pygame.K_d: pygame.KSCAN_D,
+    pygame.K_q: pygame.KSCAN_Q,
+    pygame.K_e: pygame.KSCAN_E,
+    pygame.K_j: pygame.KSCAN_J,
+    pygame.K_l: pygame.KSCAN_L,
+}
+
+
 class SandboxGame:
     """Own the pygame window, input loop, rendering, and live tuning controls."""
 
-    def __init__(self, config_path: Path, width: int, height: int):
+    def __init__(self, config_path: Path, width: int, height: int, control_scheme: str = "qe"):
         """Create a new interactive sandbox session."""
         pygame.init()
         pygame.display.set_caption("Advanced Lunar Lander Sandbox")
@@ -77,6 +113,9 @@ class SandboxGame:
         self.small_font = self._load_font(14)
         self.width = width
         self.height = height
+        self.control_scheme = control_scheme.lower()
+        if self.control_scheme not in {"qe", "jl"}:
+            raise ValueError("control_scheme must be 'qe' or 'jl'")
         self.config_path = config_path
         self.scenario = load_scenario(config_path)
         self.simulation = SolarSystemSimulation(self.scenario)
@@ -88,11 +127,12 @@ class SandboxGame:
         self.camera_mode = "system"
         self.zoom = 0.28
         self.focus_zoom = 3.6
-        self.message = "W/S, A/D, J/L, Q/E로 조작. 방향키로 파라미터를 조정하세요."
+        self.message = self._control_message()
         self.message_timer = 6.0
         self.star_field = self._build_star_field(180)
         self.rng = np.random.default_rng(7)
         self.held_keys: set[int] = set()
+        self.held_scancodes: set[int] = set()
         self.engine_particles: list[EngineParticle] = []
         self.last_requested_action = np.zeros(4, dtype=np.float64)
         self.last_applied_action = np.zeros(4, dtype=np.float64)
@@ -100,6 +140,11 @@ class SandboxGame:
         self._panel_adjust_direction = 0
         self._panel_adjust_hold_time = 0.0
         self._panel_adjust_accumulator = 0.0
+        self._panel_dirty = False
+        self._panel_dirty_label = ""
+        self._panel_select_direction = 0
+        self._panel_select_hold_time = 0.0
+        self._panel_select_accumulator = 0.0
 
     def run(self) -> None:
         """Run the main pygame event and simulation loop until the window closes."""
@@ -112,16 +157,27 @@ class SandboxGame:
                     running = False
                 elif event.type == pygame.KEYDOWN:
                     self.held_keys.add(event.key)
+                    scancode = getattr(event, "scancode", None)
+                    if scancode is not None:
+                        self.held_scancodes.add(scancode)
                     running = self._handle_keydown(event)
                 elif event.type == pygame.KEYUP:
                     self.held_keys.discard(event.key)
+                    scancode = getattr(event, "scancode", None)
+                    if scancode is not None:
+                        self.held_scancodes.discard(scancode)
+                    self._handle_keyup(event)
                 elif hasattr(pygame, "WINDOWFOCUSLOST") and event.type == pygame.WINDOWFOCUSLOST:
+                    self._commit_panel_adjustments()
                     self.held_keys.clear()
+                    self.held_scancodes.clear()
                     self._reset_panel_adjust_repeat()
+                    self._reset_panel_select_repeat()
             if not running:
                 break
 
             self._update_panel_adjustment(dt)
+            self._update_panel_selection(dt)
 
             requested_action = self._current_action()
             applied_action = np.zeros(4, dtype=np.float64)
@@ -144,53 +200,69 @@ class SandboxGame:
     def _handle_keydown(self, event: pygame.event.Event) -> bool:
         """Handle one-shot key events such as reset, camera changes, and tuning."""
 
-        if event.key == pygame.K_ESCAPE:
+        if self._event_matches(event, pygame.K_ESCAPE):
             return False
-        if event.key == pygame.K_r:
+        if self._event_matches(event, pygame.K_r):
+            self._commit_panel_adjustments()
             self._reset_simulation("Simulation reset")
-        elif event.key == pygame.K_p:
+        elif self._event_matches(event, pygame.K_p):
             self.paused = not self.paused
             self._notify(f"Paused: {self.paused}")
-        elif event.key == pygame.K_t:
+        elif self._event_matches(event, pygame.K_t):
             self.show_panel = not self.show_panel
             self._notify(f"Tuning panel: {self.show_panel}")
-        elif event.key == pygame.K_F5:
+        elif self._event_matches(event, pygame.K_F5):
+            self._panel_dirty = False
+            self._panel_dirty_label = ""
             self.scenario = load_scenario(self.config_path)
             self._rebuild_for_scenario("Reloaded scenario from disk")
-        elif event.key == pygame.K_F6:
+        elif self._event_matches(event, pygame.K_F6):
+            self._commit_panel_adjustments()
             save_path = self.scenario.source_path or self.config_path
             save_scenario(self.scenario, save_path)
             self._notify(f"Saved tuned scenario to {save_path.name}")
-        elif event.key == pygame.K_1:
+        elif self._event_matches(event, pygame.K_1):
             self.camera_mode = "system"
             self._notify("Camera: solar system")
-        elif event.key == pygame.K_2:
+        elif self._event_matches(event, pygame.K_2):
             self.camera_mode = "ship"
             self._notify("Camera: ship follow")
-        elif event.key == pygame.K_3:
+        elif self._event_matches(event, pygame.K_3):
             self.camera_mode = "target"
             self._notify("Camera: target planet")
-        elif event.key == pygame.K_z:
+        elif self._event_matches(event, pygame.K_z):
             self.zoom *= 1.12
-        elif event.key == pygame.K_x:
+        elif self._event_matches(event, pygame.K_x):
             self.zoom /= 1.12
-        elif self.show_panel and event.key == pygame.K_UP:
-            self.selected_param = (self.selected_param - 1) % len(self.tunable_params)
-        elif self.show_panel and event.key == pygame.K_DOWN:
-            self.selected_param = (self.selected_param + 1) % len(self.tunable_params)
-        elif self.show_panel and event.key == pygame.K_LEFT:
+        elif self.show_panel and self._event_matches(event, pygame.K_UP):
+            self._move_selected_param(-1)
+        elif self.show_panel and self._event_matches(event, pygame.K_DOWN):
+            self._move_selected_param(+1)
+        elif self.show_panel and self._event_matches(event, pygame.K_LEFT):
             self._adjust_selected_param(-1)
-        elif self.show_panel and event.key == pygame.K_RIGHT:
+        elif self.show_panel and self._event_matches(event, pygame.K_RIGHT):
             self._adjust_selected_param(+1)
         return True
+
+    def _handle_keyup(self, event: pygame.event.Event) -> None:
+        """Commit or reset held-key UI interactions when keys are released."""
+        if self._event_matches(event, pygame.K_LEFT) or self._event_matches(event, pygame.K_RIGHT):
+            if self._horizontal_panel_direction() == 0:
+                self._commit_panel_adjustments()
+                self._reset_panel_adjust_repeat()
+        elif self._event_matches(event, pygame.K_UP) or self._event_matches(event, pygame.K_DOWN):
+            if self._vertical_panel_direction() == 0:
+                self._reset_panel_select_repeat()
 
     def _current_action(self) -> np.ndarray:
         """Convert currently held keyboard state into the 4D control vector."""
         action = np.zeros(4, dtype=np.float64)
         action[0] = float(self._is_held(pygame.K_w)) - float(self._is_held(pygame.K_s))
         action[1] = float(self._is_held(pygame.K_d)) - float(self._is_held(pygame.K_a))
-        action[2] = float(self._is_held(pygame.K_l)) - float(self._is_held(pygame.K_j))
-        action[3] = float(self._is_held(pygame.K_q)) - float(self._is_held(pygame.K_e))
+        if self.control_scheme == "jl":
+            action[2] = float(self._is_held(pygame.K_l)) - float(self._is_held(pygame.K_j))
+        else:
+            action[3] = float(self._is_held(pygame.K_q)) - float(self._is_held(pygame.K_e))
         return action
 
     def _draw(self) -> None:
@@ -292,17 +364,14 @@ class SandboxGame:
             )
             pygame.draw.line(self.screen, (255, 188, 110), ship_center, nose, 2)
 
-        for index, (anchor, tip) in enumerate(self.simulation.leg_segments()):
-            if self.result.ship.legs_attached[index] <= 0.5:
-                continue
+        for index, polygon in enumerate(self.simulation.leg_polygons()):
             color = (123, 245, 144) if self.result.ship.leg_contacts[index] else (200, 200, 215)
-            pygame.draw.line(
-                self.screen,
-                color,
-                self._world_to_screen(anchor, camera_center, world_rect, zoom),
-                self._world_to_screen(tip, camera_center, world_rect, zoom),
-                2,
-            )
+            polygon_points = [
+                self._world_to_screen(point, camera_center, world_rect, zoom)
+                for point in polygon
+            ]
+            pygame.draw.polygon(self.screen, color, polygon_points)
+            pygame.draw.polygon(self.screen, (36, 42, 56), polygon_points, 1)
 
         action = self.last_applied_action
         if action[0] > 0.05:
@@ -376,7 +445,7 @@ class SandboxGame:
             f"시나리오: {self.scenario.name}",
             f"상태: {self.result.status}",
             f"임무: {self.scenario.mission.source_planet} -> {self.scenario.mission.target_planet}",
-            f"QE 회전 모드: {'상수 각속도' if self.scenario.ship.rotation_control_mode == 'constant' else '토크'}",
+            f"입력 스킴: {'WASDQE' if self.control_scheme == 'qe' else 'WASDJL'}",
             f"시간: {self.result.elapsed_time:7.2f}s",
             f"속도 x/y: {velocity[0]:+7.2f}, {velocity[1]:+7.2f}",
             f"속도 크기: {speed:7.2f}",
@@ -386,11 +455,10 @@ class SandboxGame:
             f"각가속도: {angular_acceleration:+7.3f} / 크기 {abs(angular_acceleration):7.3f}",
             f"연료: {self.result.ship.fuel:7.2f}",
             f"몸체 체력: {self.result.ship.hull_health:7.2f}",
-            f"다리 체력: {self.result.ship.leg_health[0]:6.1f}, {self.result.ship.leg_health[1]:6.1f}",
             f"다리 각도: {self.result.ship.leg_angles[0]:5.2f}, {self.result.ship.leg_angles[1]:5.2f}",
             f"다리 각속도: {self.result.ship.leg_angular_velocities[0]:+5.2f}, {self.result.ship.leg_angular_velocities[1]:+5.2f}",
             f"회전 방향: {self.result.ship.rotation_direction:+.0f}",
-            f"다리 접촉/부착: {int(self.result.ship.leg_contacts[0])}/{int(self.result.ship.legs_attached[0])}, {int(self.result.ship.leg_contacts[1])}/{int(self.result.ship.legs_attached[1])}",
+            f"다리 접촉: {int(self.result.ship.leg_contacts[0])}, {int(self.result.ship.leg_contacts[1])}",
             f"목표 표면 거리: {target_distance:7.2f}",
             f"카메라: {self.camera_mode} / 메인 줌: {self.zoom:.2f}",
             f"확대 뷰 줌: {max(3.0, self.focus_zoom, self.zoom * 12.0):.2f}",
@@ -408,10 +476,10 @@ class SandboxGame:
 
         control_text = [
             "조작",
-            "W/S 메인, A/D 측면, J/L 오프셋, Q/E 회전",
+            self._control_help_line(),
             "R 리셋, P 일시정지, 1/2/3 카메라, Z/X 줌",
             "T 패널, F5 다시 불러오기, F6 저장",
-            "좌/우 길게 누르면 값이 점점 빨라집니다",
+            "좌/우는 숫자만 먼저 바뀌고, 떼는 순간 적용됩니다",
         ]
         y = world_rect.height - 108
         for line in control_text:
@@ -450,23 +518,14 @@ class SandboxGame:
         state_text = self.small_font.render(self._control_status_text(), True, (208, 216, 234))
         self.screen.blit(state_text, (panel_rect.left + 12, panel_rect.top + 84))
 
-        key_specs = [
-            ("Q", pygame.K_q),
-            ("W", pygame.K_w),
-            ("E", pygame.K_e),
-            ("A", pygame.K_a),
-            ("S", pygame.K_s),
-            ("D", pygame.K_d),
-            ("J", pygame.K_j),
-            ("L", pygame.K_l),
-        ]
+        key_specs = self._control_key_specs()
         start_x = panel_rect.left + 12
         start_y = panel_rect.top + 108
         box_w = 24
         gap = 6
-        for index, (label, key) in enumerate(key_specs):
+        for index, (label, key, scancode) in enumerate(key_specs):
             x = start_x + index * (box_w + gap)
-            active = self._is_held(key)
+            active = self._is_held(key, scancode)
             fill = (240, 179, 82) if active else (31, 41, 62)
             text_color = (28, 30, 36) if active else (226, 232, 244)
             key_rect = pygame.Rect(x, start_y, box_w, 24)
@@ -489,13 +548,17 @@ class SandboxGame:
         helper_lines = [
             "위/아래: 변수 선택",
             "좌/우: 값 조정",
-            "Shift: 큰 폭 조정",
+            "좌/우를 떼는 순간 환경에 적용",
+            "Shift: 더 빠르고 크게 조정",
         ]
         y = 62
         for line in helper_lines:
             text = self.small_font.render(line, True, (190, 196, 212))
             self.screen.blit(text, (rect.left + 16, y))
             y += 18
+        if self._panel_dirty:
+            pending = self.small_font.render("적용 대기 중", True, (255, 214, 117))
+            self.screen.blit(pending, (rect.right - pending.get_width() - 16, 38))
 
         list_top = 136
         list_bottom = rect.bottom - 24
@@ -804,7 +867,7 @@ class SandboxGame:
 
         if abs(action[2]) > 0.05:
             direction = right * np.sign(action[2])
-            origin = ship_position + up * (radius * 0.4) - direction * (radius * 0.9)
+            origin = ship_position + up * (radius * 0.4) + direction * (radius * 0.9)
             self._spawn_particle_burst(origin, direction, up, abs(action[2]), radius_scale=0.24)
 
         if len(self.engine_particles) > 700:
@@ -870,36 +933,40 @@ class SandboxGame:
             radius = max(1, int(particle.size * max(0.75, zoom * 0.8)))
             pygame.draw.circle(self.screen, color, position, radius)
 
-    def _is_held(self, key: int) -> bool:
+    def _is_held(self, key: int, scancode: int | None = None) -> bool:
         """Return whether the given pygame key code is currently pressed."""
-        return key in self.held_keys
+        lookup_scancode = KEY_SCANCODES.get(key) if scancode is None else scancode
+        return key in self.held_keys or (lookup_scancode is not None and lookup_scancode in self.held_scancodes)
+
+    def _event_matches(self, event: pygame.event.Event, key: int) -> bool:
+        """Match a key event by either logical key code or physical scancode."""
+        return event.key == key or getattr(event, "scancode", None) == KEY_SCANCODES.get(key)
 
     def _is_shift_held(self) -> bool:
         """Return whether either shift key is currently pressed."""
         return self._is_held(pygame.K_LSHIFT) or self._is_held(pygame.K_RSHIFT)
 
     def _adjust_selected_param(self, direction: int, repeat_mode: bool = False) -> None:
-        """Apply one parameter nudge and rebuild the simulation from the new value."""
+        """Apply one parameter nudge and delay the simulation rebuild until key release."""
         if not self.show_panel or not self.tunable_params:
             return
-        magnitude = 4.0 if self._is_shift_held() else 1.0
-        self.tunable_params[self.selected_param].apply_delta(
-            direction * self.tunable_params[self.selected_param].step * magnitude
-        )
+        param = self.tunable_params[self.selected_param]
+        magnitude = 5.0 if self._is_shift_held() else 1.0
+        param.apply_delta(direction * param.nudge_step() * magnitude)
+        self._panel_dirty = True
+        self._panel_dirty_label = param.label
         if not repeat_mode:
             self._panel_adjust_direction = direction
             self._panel_adjust_hold_time = 0.0
             self._panel_adjust_accumulator = 0.0
-        self._rebuild_for_scenario(f"Adjusted {self.tunable_params[self.selected_param].label}")
 
     def _update_panel_adjustment(self, dt: float) -> None:
         """Repeat left/right parameter nudges while the key is held, with acceleration."""
         if not self.show_panel or not self.tunable_params:
             self._reset_panel_adjust_repeat()
             return
-        direction = int(self._is_held(pygame.K_RIGHT)) - int(self._is_held(pygame.K_LEFT))
+        direction = self._horizontal_panel_direction()
         if direction == 0:
-            self._reset_panel_adjust_repeat()
             return
         if direction != self._panel_adjust_direction:
             self._panel_adjust_direction = direction
@@ -913,9 +980,9 @@ class SandboxGame:
             return
 
         elapsed_repeat = self._panel_adjust_hold_time - initial_delay
-        repeat_rate = 4.0 + min(18.0, elapsed_repeat * 14.0)
+        repeat_rate = 4.0 + min(18.0, elapsed_repeat * 12.0)
         if self._is_shift_held():
-            repeat_rate *= 1.8
+            repeat_rate *= 1.6
         self._panel_adjust_accumulator += repeat_rate * dt
         while self._panel_adjust_accumulator >= 1.0:
             self._panel_adjust_accumulator -= 1.0
@@ -927,19 +994,70 @@ class SandboxGame:
         self._panel_adjust_hold_time = 0.0
         self._panel_adjust_accumulator = 0.0
 
+    def _commit_panel_adjustments(self) -> None:
+        """Apply any pending parameter edits by rebuilding the simulation once."""
+        if not self._panel_dirty:
+            return
+        label = self._panel_dirty_label or self.tunable_params[self.selected_param].label
+        self._panel_dirty = False
+        self._panel_dirty_label = ""
+        self._rebuild_for_scenario(f"Applied {label}")
+
+    def _move_selected_param(self, direction: int, repeat_mode: bool = False) -> None:
+        """Move the selected tuning row, with optional held-key repeat state."""
+        if not self.show_panel or not self.tunable_params:
+            return
+        self.selected_param = (self.selected_param + direction) % len(self.tunable_params)
+        if not repeat_mode:
+            self._panel_select_direction = direction
+            self._panel_select_hold_time = 0.0
+            self._panel_select_accumulator = 0.0
+
+    def _update_panel_selection(self, dt: float) -> None:
+        """Repeat up/down parameter selection while the key is held, with light acceleration."""
+        if not self.show_panel or not self.tunable_params:
+            self._reset_panel_select_repeat()
+            return
+        direction = self._vertical_panel_direction()
+        if direction == 0:
+            return
+        if direction != self._panel_select_direction:
+            self._panel_select_direction = direction
+            self._panel_select_hold_time = 0.0
+            self._panel_select_accumulator = 0.0
+            return
+
+        self._panel_select_hold_time += dt
+        initial_delay = 0.32 if not self._is_shift_held() else 0.18
+        if self._panel_select_hold_time < initial_delay:
+            return
+
+        elapsed_repeat = self._panel_select_hold_time - initial_delay
+        repeat_rate = 5.0 + min(7.0, elapsed_repeat * 5.0)
+        if self._is_shift_held():
+            repeat_rate *= 1.3
+        self._panel_select_accumulator += repeat_rate * dt
+        while self._panel_select_accumulator >= 1.0:
+            self._panel_select_accumulator -= 1.0
+            self._move_selected_param(direction, repeat_mode=True)
+
+    def _reset_panel_select_repeat(self) -> None:
+        """Clear the held-key repeat state used by parameter navigation."""
+        self._panel_select_direction = 0
+        self._panel_select_hold_time = 0.0
+        self._panel_select_accumulator = 0.0
+
+    def _horizontal_panel_direction(self) -> int:
+        """Return the currently held left/right adjustment direction."""
+        return int(self._is_held(pygame.K_RIGHT)) - int(self._is_held(pygame.K_LEFT))
+
+    def _vertical_panel_direction(self) -> int:
+        """Return the currently held down/up navigation direction."""
+        return int(self._is_held(pygame.K_DOWN)) - int(self._is_held(pygame.K_UP))
+
     def _active_key_labels(self) -> list[str]:
         """Return currently held action keys as short display labels."""
-        key_specs = [
-            ("Q", pygame.K_q),
-            ("W", pygame.K_w),
-            ("E", pygame.K_e),
-            ("A", pygame.K_a),
-            ("S", pygame.K_s),
-            ("D", pygame.K_d),
-            ("J", pygame.K_j),
-            ("L", pygame.K_l),
-        ]
-        return [label for label, key in key_specs if self._is_held(key)]
+        return [label for label, key, scancode in self._control_key_specs() if self._is_held(key, scancode)]
 
     def _control_status_text(self) -> str:
         """Summarize why input may not be affecting the current frame."""
@@ -978,6 +1096,34 @@ class SandboxGame:
             shade = int(rng.integers(120, 220))
             stars.append((x, y, (shade, shade, min(255, shade + 20))))
         return stars
+
+    def _control_key_specs(self) -> list[tuple[str, int, int]]:
+        """Return only the keys that are active in the current control scheme."""
+        specs = [
+            ("W", pygame.K_w, pygame.KSCAN_W),
+            ("A", pygame.K_a, pygame.KSCAN_A),
+            ("S", pygame.K_s, pygame.KSCAN_S),
+            ("D", pygame.K_d, pygame.KSCAN_D),
+        ]
+        if self.control_scheme == "jl":
+            specs.extend([("J", pygame.K_j, pygame.KSCAN_J), ("L", pygame.K_l, pygame.KSCAN_L)])
+        else:
+            specs.extend([("Q", pygame.K_q, pygame.KSCAN_Q), ("E", pygame.K_e, pygame.KSCAN_E)])
+        return specs
+
+    def _control_message(self) -> str:
+        """Return the startup hint text for the active control scheme."""
+        return (
+            "W/S, A/D, J/L로 조작. 방향키로 파라미터를 조정하세요."
+            if self.control_scheme == "jl"
+            else "W/S, A/D, Q/E로 조작. 방향키로 파라미터를 조정하세요."
+        )
+
+    def _control_help_line(self) -> str:
+        """Return the short help text shown in the HUD for the control scheme."""
+        if self.control_scheme == "jl":
+            return "W/S 메인, A/D 측면, J/L 오프셋 회전"
+        return "W/S 메인, A/D 측면, Q/E 회전"
 
     def _build_tunable_params(self) -> list[TunableParameter]:
         """Expose the most important scenario knobs to the in-game tuning UI."""
@@ -1177,36 +1323,6 @@ class SandboxGame:
                     minimum=1.0,
                 ),
                 TunableParameter(
-                    "ship.leg_integrity",
-                    "다리 내구도",
-                    getter=lambda: ship.leg_integrity,
-                    setter=lambda value: setattr(ship, "leg_integrity", value),
-                    step=5.0,
-                    minimum=1.0,
-                ),
-                TunableParameter(
-                    "ship.rotation_control_mode",
-                    "QE 회전 입력 방식",
-                    getter=lambda: 0.0 if ship.rotation_control_mode == "constant" else 1.0,
-                    setter=lambda value: setattr(
-                        ship,
-                        "rotation_control_mode",
-                        "constant" if value < 0.5 else "torque",
-                    ),
-                    step=1.0,
-                    minimum=0.0,
-                    maximum=1.0,
-                    formatter=lambda value: "상수 각속도" if value < 0.5 else "토크",
-                ),
-                TunableParameter(
-                    "ship.constant_rotation_speed",
-                    "QE 목표 각속도",
-                    getter=lambda: ship.constant_rotation_speed,
-                    setter=lambda value: setattr(ship, "constant_rotation_speed", value),
-                    step=0.05,
-                    minimum=0.0,
-                ),
-                TunableParameter(
                     "ship.leg_joint_lower_angle",
                     "다리 최소 각도",
                     getter=lambda: ship.leg_joint_lower_angle,
@@ -1314,10 +1430,37 @@ class SandboxGame:
                 ),
             ]
         )
+        if self.control_scheme == "qe":
+            params.extend(
+                [
+                TunableParameter(
+                    "ship.rotation_control_mode",
+                    "QE 회전 입력 방식",
+                    getter=lambda: 0.0 if ship.rotation_control_mode == "constant" else 1.0,
+                    setter=lambda value: setattr(
+                        ship,
+                        "rotation_control_mode",
+                        "constant" if value < 0.5 else "torque",
+                    ),
+                    step=1.0,
+                    minimum=0.0,
+                    maximum=1.0,
+                    formatter=lambda value: "상수 각속도" if value < 0.5 else "토크",
+                ),
+                TunableParameter(
+                    "ship.constant_rotation_speed",
+                    "QE 목표 각속도",
+                    getter=lambda: ship.constant_rotation_speed,
+                    setter=lambda value: setattr(ship, "constant_rotation_speed", value),
+                    step=0.05,
+                    minimum=0.0,
+                ),
+                ]
+            )
         params.extend(planet_params)
         return params
 
 
-def run_game(config_path: Path, width: int = 1440, height: int = 900) -> None:
+def run_game(config_path: Path, width: int = 1440, height: int = 900, control_scheme: str = "qe") -> None:
     """Convenience function used by the CLI to launch the pygame sandbox."""
-    SandboxGame(config_path=config_path, width=width, height=height).run()
+    SandboxGame(config_path=config_path, width=width, height=height, control_scheme=control_scheme).run()

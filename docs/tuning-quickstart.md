@@ -18,6 +18,18 @@ cd /실제경로/2026-HAI-AdvancedLunarLander
 uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml
 ```
 
+`Q/E` 스킴으로 돌리고 싶으면:
+
+```bash
+uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml --control-scheme qe
+```
+
+`J/L` 스킴으로 돌리고 싶으면:
+
+```bash
+uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml --control-scheme jl
+```
+
 창이 뜨면 전체 태양계 화면, 우주선 확대 화면, 오른쪽 튜닝 패널이 함께 보입니다.
 
 ![튜닝 화면 예시](images/tuning-quickstart-updated.png)
@@ -26,15 +38,17 @@ uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml
 
 - `T`: 오른쪽 튜닝 패널 켜기/끄기
 - `위/아래 방향키`: 바꿀 변수 선택
-- `좌/우 방향키`: 현재 선택된 값 조정
-- `좌/우 방향키 길게 누르기`: 값이 점점 빨라지며 계속 바뀜
+- `위/아래 방향키 길게 누르기`: 선택이 천천히 가속되며 계속 이동
+- `좌/우 방향키`: 현재 선택된 값을 가장 작은 유효 자리부터 조정
+- `좌/우 방향키 길게 누르기`: 값이 점점 빨라지며 계속 바뀌고, 키를 떼는 순간 한 번 적용
 - `Shift + 좌/우 방향키`: 더 큰 폭으로 더 빠르게 조정
 - `R`: 현재 값으로 시뮬레이션 다시 시작
 - `F5`: 파일에 저장된 값 다시 불러오기
 - `F6`: 지금 화면에서 조정한 값을 현재 TOML 파일에 저장
+- 한글 키보드 입력기가 켜져 있어도 같은 키 위치로 조작 가능
 - `행성 위치 랜덤 시작`: 리셋할 때 행성 시작 각도를 매번 랜덤으로 바꿀지 선택
 - `성공 시 종료`, `시간 초과 시 종료` 같은 토글: 실험 중 종료 조건을 켜고 끌 수 있음
-- `QE 회전 입력 방식`: `상수 각속도`와 `토크`를 바로 바꿔 비교 가능
+- `QE 회전 입력 방식`: `--control-scheme qe`로 실행했을 때 `상수 각속도`와 `토크`를 바로 바꿔 비교 가능
 
 ## 4. 조작하면서 같이 보기
 

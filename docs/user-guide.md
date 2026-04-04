@@ -24,6 +24,18 @@ uv sync
 uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml
 ```
 
+`Q/E` 조작 스킴:
+
+```bash
+uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml --control-scheme qe
+```
+
+`J/L` 조작 스킴:
+
+```bash
+uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml --control-scheme jl
+```
+
 태양 없는 버전:
 
 ```bash
@@ -57,6 +69,8 @@ uv run -m advanced_lunar_lander env-demo --steps 120
 ## 게임 조작
 
 - 화면은 전체 태양계 메인 뷰와 우주선 확대 추적 뷰를 동시에 보여줍니다.
+- 실행할 때 `--control-scheme qe` 또는 `--control-scheme jl`로 조작 스킴을 고를 수 있습니다.
+- `QE` 스킴은 `WASDQE`만 입력으로 쓰고, `JL` 스킴은 `WASDJL`만 입력으로 씁니다.
 - `W/S`: 메인 추력
 - `A/D`: 질량 중심을 지나는 좌우 추력
 - `J/L`: 회전 효과가 섞이는 좌우 추력
@@ -67,11 +81,13 @@ uv run -m advanced_lunar_lander env-demo --steps 120
 - `Z/X`: 줌 인/줌 아웃
 - `T`: 튜닝 패널 열기/닫기
 - `위/아래`: 튜닝 파라미터 선택
-- `좌/우`: 현재 파라미터 조정
-- `좌/우 길게 누르기`: 값이 점점 빨라지며 연속 조정
+- `위/아래 길게 누르기`: 선택 이동이 천천히 가속되며 연속 이동
+- `좌/우`: 현재 파라미터의 가장 작은 유효 자리부터 조정
+- `좌/우 길게 누르기`: 값이 점점 빨라지며 연속 조정되고, 키를 떼는 순간 한 번 적용
 - `Shift + 좌/우`: 더 큰 폭으로 더 빠르게 조정
 - `F5`: 파일에서 다시 불러오기
 - `F6`: 현재 튜닝 값을 파일로 저장
+- 한글 입력기가 켜져 있어도 물리 키 위치 기준으로 같은 조작이 들어갑니다.
 
 ## 어떤 파일을 수정하면 되는가
 
@@ -85,8 +101,9 @@ uv run -m advanced_lunar_lander env-demo --steps 120
 - 각 행성의 이름과 색상
 - 각 행성의 `phase`를 비워두면 reset 때마다 시작 각도가 랜덤으로 바뀜
 - 우주선 질량, 연료량, 추력, 회전 토크
-- 몸체 체력, 다리 체력, 충돌 종료 규칙
+- 몸체 체력, 충돌 종료 규칙
 - `Q/E`의 회전 입력 방식을 `상수 각속도`와 `토크` 중에서 선택
+  단, 이 항목은 `--control-scheme qe`로 실행했을 때만 실제 조작에 사용됩니다.
 - 시간 간격과 월드 경계
 
 ## 튜닝 팁
@@ -94,8 +111,9 @@ uv run -m advanced_lunar_lander env-demo --steps 120
 - 특정 천체가 너무 강하게 끌어당긴다면 그 천체의 `gravity_parameter`를 낮춰보세요.
 - 출발이 너무 무겁다면 `ship.main_thruster_force`를 올리세요.
 - 회전 제어가 답답하면 `ship.angular_thruster_torque`를 올리세요.
-- `Q/E`를 직접 회전키처럼 쓰고 싶으면 `QE 회전 입력 방식`을 `상수 각속도`로 둡니다.
-- `Q/E`도 물리 토크처럼 시험하고 싶으면 `QE 회전 입력 방식`을 `토크`로 바꿉니다.
+- `Q/E`를 직접 회전키처럼 쓰고 싶으면 `--control-scheme qe`로 실행한 뒤 `QE 회전 입력 방식`을 `상수 각속도`로 둡니다.
+- `Q/E`도 물리 토크처럼 시험하고 싶으면 `--control-scheme qe`로 실행한 뒤 `QE 회전 입력 방식`을 `토크`로 바꿉니다.
+- `J/L` 스킴을 쓰고 싶으면 `--control-scheme jl`로 실행합니다. 이때는 `Q/E` 입력이 비활성화됩니다.
 - 공전 변화가 너무 빠르면 `orbit_period`를 키우세요.
 - 매번 다른 시작 배치를 보고 싶으면 패널의 `행성 위치 랜덤 시작`을 켜거나 `phase`를 비워두세요.
 - 실험 중 계속 이어서 보고 싶으면 패널에서 각 종료 조건을 꺼두세요.

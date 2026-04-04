@@ -34,6 +34,7 @@ class ContactSnapshot:
     hull_penetration: float
     leg_contacts: np.ndarray
     leg_penetrations: np.ndarray
+    leg_normals: np.ndarray
     relative_velocity: np.ndarray
     relative_speed: float
     surface_normal: np.ndarray
@@ -97,18 +98,31 @@ def ship_leg_local_anchors(radius: float) -> list[np.ndarray]:
     ]
 
 
+def ship_leg_half_extents(radius: float) -> np.ndarray:
+    """Return LunarLander-style leg box half-extents scaled to the ship size."""
+    scale = radius / 17.0
+    return np.array([2.0 * scale, 8.0 * scale], dtype=np.float64)
+
+
+def ship_leg_top_gap(radius: float) -> float:
+    """Return the gap from hinge point to the top edge of the leg box."""
+    scale = radius / 17.0
+    return 10.0 * scale
+
+
 def ship_leg_length(radius: float) -> float:
-    """Return the default leg length used for the lander silhouette."""
-    return _norm(np.array([0.28 * radius, -0.44 * radius], dtype=np.float64))
+    """Return the hinge-to-foot distance of one landing leg."""
+    half_extents = ship_leg_half_extents(radius)
+    return ship_leg_top_gap(radius) + half_extents[1] * 2.0
 
 
 def ship_default_leg_angle() -> float:
     """Return the default outward leg angle measured from straight-down."""
-    return float(atan2(0.28, 0.44))
+    return 0.9
 
 
 def ship_leg_local_segments(radius: float) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Return the default, fully-extended leg segments in ship-local coordinates."""
+    """Return the default, fully-extended leg center lines in ship-local coordinates."""
     anchors = ship_leg_local_anchors(radius)
     length = ship_leg_length(radius)
     angle = ship_default_leg_angle()
@@ -338,26 +352,35 @@ class SolarSystemSimulation:
         )
 
     def leg_segments(self) -> list[tuple[np.ndarray, np.ndarray]]:
-        """Return the two line segments used to render and test landing legs."""
+        """Return the two leg center lines used for debug and contact helpers."""
         if self.ship is None:
             raise RuntimeError("Simulation must be reset before requesting geometry.")
-        right, up = _basis(self.ship.angle)
         segments: list[tuple[np.ndarray, np.ndarray]] = []
-        anchors = ship_leg_local_anchors(self.scenario.ship.radius)
-        leg_length = ship_leg_length(self.scenario.ship.radius)
-        for index, anchor_local in enumerate(anchors):
-            side_sign = -1.0 if index == 0 else 1.0
-            anchor_world = self.ship.position + right * anchor_local[0] + up * anchor_local[1]
-            tip_local = anchor_local + np.array(
-                [
-                    side_sign * sin(self.ship.leg_angles[index]) * leg_length,
-                    -cos(self.ship.leg_angles[index]) * leg_length,
-                ],
-                dtype=np.float64,
-            )
-            tip_world = self.ship.position + right * tip_local[0] + up * tip_local[1]
-            segments.append((anchor_world, tip_world))
+        for index in range(2):
+            anchor, _, axis, _, half_extents = self._leg_geometry(index)
+            foot_center = anchor + axis * (ship_leg_top_gap(self.scenario.ship.radius) + half_extents[1] * 2.0)
+            segments.append((anchor, foot_center))
         return segments
+
+    def leg_polygons(self) -> list[np.ndarray]:
+        """Return the four-corner polygon for each landing leg."""
+        if self.ship is None:
+            raise RuntimeError("Simulation must be reset before requesting geometry.")
+        polygons: list[np.ndarray] = []
+        for index in range(2):
+            _, center, axis, side, half_extents = self._leg_geometry(index)
+            hx, hy = half_extents
+            polygons.append(
+                np.vstack(
+                    [
+                        center - side * hx - axis * hy,
+                        center + side * hx - axis * hy,
+                        center + side * hx + axis * hy,
+                        center - side * hx + axis * hy,
+                    ]
+                )
+            )
+        return polygons
 
     def _build_step_result(
         self,
@@ -512,37 +535,36 @@ class SolarSystemSimulation:
         if self.ship is None:
             return None
 
-        segments = self.leg_segments()
-        leg_tips = [segment[1] for segment in segments]
         closest_body: BodyState | None = None
         closest_penetration = -np.inf
         chosen_leg_contacts = np.zeros(2, dtype=np.float64)
         chosen_leg_penetrations = np.zeros(2, dtype=np.float64)
+        chosen_leg_normals = np.zeros((2, 2), dtype=np.float64)
         chosen_hull_penetration = 0.0
 
         for body in bodies:
             ship_distance = _norm(self.ship.position - body.position)
             hull_penetration = body.config.radius + self.scenario.ship.radius - ship_distance
-            leg_threshold = body.config.radius + self.scenario.ship.radius * 0.28
-            leg_penetrations = np.array(
-                [
-                    max(0.0, leg_threshold - _norm(leg_tips[0] - body.position)),
-                    max(0.0, leg_threshold - _norm(leg_tips[1] - body.position)),
-                ],
-                dtype=np.float64,
-            )
+            leg_penetrations = np.zeros(2, dtype=np.float64)
+            leg_normals = np.zeros((2, 2), dtype=np.float64)
+            for index in range(2):
+                penetration, normal = self._leg_circle_penetration(body, index)
+                leg_penetrations[index] = penetration
+                leg_normals[index] = normal
             leg_contacts = np.array(
                 [
-                    float(leg_penetrations[0] > 0.0 and self.ship.legs_attached[0] > 0.5),
-                    float(leg_penetrations[1] > 0.0 and self.ship.legs_attached[1] > 0.5),
+                    float(leg_penetrations[0] > 0.0),
+                    float(leg_penetrations[1] > 0.0),
                 ],
                 dtype=np.float64,
             )
-            if hull_penetration > closest_penetration and (hull_penetration > 0.0 or leg_contacts.sum() > 0.0):
-                closest_penetration = hull_penetration
+            combined_penetration = max(hull_penetration, float(np.max(leg_penetrations)))
+            if combined_penetration > closest_penetration and (hull_penetration > 0.0 or leg_contacts.sum() > 0.0):
+                closest_penetration = combined_penetration
                 closest_body = body
                 chosen_leg_contacts = leg_contacts
                 chosen_leg_penetrations = leg_penetrations
+                chosen_leg_normals = leg_normals
                 chosen_hull_penetration = max(0.0, hull_penetration)
 
         if closest_body is None:
@@ -552,7 +574,10 @@ class SolarSystemSimulation:
         relative_velocity = self.ship.velocity - closest_body.velocity
         relative_speed = _norm(relative_velocity)
         ship_up = _basis(self.ship.angle)[1]
-        surface_normal = _unit(self.ship.position - closest_body.position)
+        if chosen_leg_contacts.sum() > 0.0:
+            surface_normal = _unit(np.sum(chosen_leg_normals[chosen_leg_contacts > 0.0], axis=0))
+        else:
+            surface_normal = _unit(self.ship.position - closest_body.position)
         dot_value = float(np.clip(np.dot(ship_up, surface_normal), -1.0, 1.0))
         tilt_error = acos(dot_value)
         surface_angle = atan2(surface_normal[1], surface_normal[0])
@@ -571,6 +596,7 @@ class SolarSystemSimulation:
             hull_penetration=chosen_hull_penetration,
             leg_contacts=chosen_leg_contacts,
             leg_penetrations=chosen_leg_penetrations,
+            leg_normals=chosen_leg_normals,
             relative_velocity=relative_velocity,
             relative_speed=relative_speed,
             surface_normal=surface_normal,
@@ -654,7 +680,7 @@ class SolarSystemSimulation:
             self.ship.angular_velocity *= 0.58 if snapshot.leg_contacts.sum() >= 2.0 else 0.82
 
     def _apply_contact_damage(self, snapshot: ContactSnapshot | None) -> None:
-        """Reduce hull and leg integrity only when a new impact begins."""
+        """Reduce hull integrity only when a new hull impact begins."""
         if self.ship is None or snapshot is None:
             self._previous_contact_body = None
             self._previous_hull_contact = False
@@ -673,19 +699,6 @@ class SolarSystemSimulation:
             impact_energy = 0.5 * self.current_mass() * impact_speed * impact_speed
             self.ship.hull_health = max(0.0, self.ship.hull_health - impact_energy)
 
-        for index, leg_contact in enumerate(snapshot.leg_contacts):
-            if leg_contact <= 0.0 or self.ship.legs_attached[index] <= 0.5:
-                continue
-            new_leg_hit = self._previous_contact_body != current_body_name or not self._previous_leg_contacts[index]
-            if not new_leg_hit:
-                continue
-            impact_speed = self._leg_impact_speed(snapshot.body, index)
-            impact_energy = 0.18 * self.current_mass() * impact_speed * impact_speed
-            self.ship.leg_health[index] = max(0.0, self.ship.leg_health[index] - impact_energy)
-            if self.ship.leg_health[index] <= 0.0:
-                self.ship.legs_attached[index] = 0.0
-                self.ship.leg_contacts[index] = 0.0
-
         self._remember_contact(snapshot)
 
     def _remember_contact(self, snapshot: ContactSnapshot) -> None:
@@ -699,7 +712,7 @@ class SolarSystemSimulation:
         if self.ship is None:
             return
         for index, leg_contact in enumerate(snapshot.leg_contacts):
-            if leg_contact <= 0.0 or self.ship.legs_attached[index] <= 0.5:
+            if leg_contact <= 0.0:
                 continue
             compression = snapshot.leg_penetrations[index] / max(ship_leg_length(self.scenario.ship.radius), EPSILON)
             inward_angle_change = (
@@ -721,10 +734,10 @@ class SolarSystemSimulation:
             self._clamp_leg_joint(index)
 
     def _leg_inertia(self) -> float:
-        """Approximate one leg as a slender rod hinged at the hull anchor."""
+        """Approximate one leg as a box body hinged near the hull."""
         leg_mass = max(EPSILON, self.current_mass() * LEG_MASS_RATIO)
-        length = ship_leg_length(self.scenario.ship.radius)
-        return leg_mass * length * length / 3.0
+        width, height = ship_leg_half_extents(self.scenario.ship.radius) * 2.0
+        return leg_mass * (width * width + height * height) / 12.0
 
     def _clamp_leg_joint(self, index: int) -> None:
         """Keep one leg angle inside the configured hinge limits."""
@@ -743,13 +756,14 @@ class SolarSystemSimulation:
         """Return the world-space tip velocity including joint rotation."""
         if self.ship is None:
             return np.zeros(2, dtype=np.float64)
-        anchor, tip = self.leg_segments()[leg_index]
-        ship_to_tip = tip - self.ship.position
+        _, center, axis, _, half_extents = self._leg_geometry(leg_index)
+        foot_center = center + axis * half_extents[1]
+        ship_to_foot = foot_center - self.ship.position
         rigid_tip_velocity = self.ship.velocity + self.ship.angular_velocity * np.array(
-            [-ship_to_tip[1], ship_to_tip[0]],
+            [-ship_to_foot[1], ship_to_foot[0]],
             dtype=np.float64,
         )
-        leg_vector = tip - anchor
+        leg_vector = foot_center - center
         joint_tangent = np.array([-leg_vector[1], leg_vector[0]], dtype=np.float64)
         return rigid_tip_velocity + joint_tangent * self.ship.leg_angular_velocities[leg_index]
 
@@ -757,11 +771,47 @@ class SolarSystemSimulation:
         """Compute inward tip speed for one landing leg against a body surface."""
         if self.ship is None:
             return 0.0
-        tip = self.leg_segments()[leg_index][1]
+        _, center, axis, _, half_extents = self._leg_geometry(leg_index)
+        tip = center + axis * half_extents[1]
         tip_velocity = self._leg_tip_velocity(leg_index)
-        normal = _unit(tip - body.position)
+        _, normal = self._leg_circle_penetration(body, leg_index)
         relative = tip_velocity - body.velocity
         return max(0.0, -float(np.dot(relative, normal)))
+
+    def _leg_geometry(
+        self,
+        leg_index: int,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Return anchor, box center, long axis, side axis, and half-extents for one leg."""
+        if self.ship is None:
+            raise RuntimeError("Simulation must be reset before requesting geometry.")
+        right, up = _basis(self.ship.angle)
+        anchor_local = ship_leg_local_anchors(self.scenario.ship.radius)[leg_index]
+        anchor_world = self.ship.position + right * anchor_local[0] + up * anchor_local[1]
+        side_sign = -1.0 if leg_index == 0 else 1.0
+        axis = _unit(side_sign * right * sin(self.ship.leg_angles[leg_index]) - up * cos(self.ship.leg_angles[leg_index]))
+        side = np.array([axis[1], -axis[0]], dtype=np.float64)
+        half_extents = ship_leg_half_extents(self.scenario.ship.radius)
+        center = anchor_world + axis * (ship_leg_top_gap(self.scenario.ship.radius) + half_extents[1])
+        return anchor_world, center, axis, side, half_extents
+
+    def _leg_circle_penetration(self, body: BodyState, leg_index: int) -> tuple[float, np.ndarray]:
+        """Return penetration depth and normal for one rectangular leg against one body circle."""
+        _, center, axis, side, half_extents = self._leg_geometry(leg_index)
+        delta = body.position - center
+        local = np.array(
+            [np.dot(delta, side), np.dot(delta, axis)],
+            dtype=np.float64,
+        )
+        closest_local = np.clip(local, -half_extents, half_extents)
+        closest_world = center + side * closest_local[0] + axis * closest_local[1]
+        separation = closest_world - body.position
+        distance = _norm(separation)
+        if distance <= EPSILON:
+            normal = _unit(center - body.position)
+        else:
+            normal = separation / distance
+        return max(0.0, body.config.radius - distance), normal
 
     def _refresh_ship_derivatives(
         self,
