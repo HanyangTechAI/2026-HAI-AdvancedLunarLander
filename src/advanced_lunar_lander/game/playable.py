@@ -1,10 +1,11 @@
-"""Interactive pygame sandbox for manual playtesting and tuning.
+"""Interactive pygame sandbox for manual playtesting and optional tuning.
 
-This module is intentionally opinionated toward experimentation:
+The same renderer supports two entry styles:
 
-- the right-side panel exposes tunable parameters
-- hotkeys let the team reload and save scenario changes quickly
-- the HUD exposes exactly the same state concepts used by the RL environment
+- pure play mode, where the team only flies the current scenario
+- tuning mode, where the right-side panel exposes live scenario parameters
+
+The HUD still mirrors the same state concepts used by the RL environment.
 """
 
 from __future__ import annotations
@@ -100,9 +101,16 @@ KEY_SCANCODES: dict[int, int] = {
 
 
 class SandboxGame:
-    """Own the pygame window, input loop, rendering, and live tuning controls."""
+    """Own the pygame window, input loop, rendering, and optional tuning controls."""
 
-    def __init__(self, config_path: Path, width: int, height: int, control_scheme: str = "qe"):
+    def __init__(
+        self,
+        config_path: Path,
+        width: int,
+        height: int,
+        control_scheme: str = "qe",
+        tuning_enabled: bool = False,
+    ):
         """Create a new interactive sandbox session."""
         pygame.init()
         pygame.display.set_caption("Advanced Lunar Lander Sandbox")
@@ -115,6 +123,7 @@ class SandboxGame:
         self.control_scheme = control_scheme.lower()
         if self.control_scheme not in {"qe", "jl"}:
             raise ValueError("control_scheme must be 'qe' or 'jl'")
+        self.tuning_enabled = tuning_enabled
         self.config_path = config_path
         self.scenario = load_scenario(config_path)
         self._apply_control_scheme_rotation_mode()
@@ -123,7 +132,7 @@ class SandboxGame:
         self.tunable_params = self._build_tunable_params()
         self.selected_param = 0
         self.paused = False
-        self.show_panel = True
+        self.show_panel = tuning_enabled
         self.camera_mode = "system"
         self.zoom = 0.28
         self.focus_zoom = 3.6
@@ -208,16 +217,16 @@ class SandboxGame:
         elif self._event_matches(event, pygame.K_p):
             self.paused = not self.paused
             self._notify(f"Paused: {self.paused}")
-        elif self._event_matches(event, pygame.K_t):
+        elif self.tuning_enabled and self._event_matches(event, pygame.K_t):
             self.show_panel = not self.show_panel
             self._notify(f"Tuning panel: {self.show_panel}")
-        elif self._event_matches(event, pygame.K_F5):
+        elif self.tuning_enabled and self._event_matches(event, pygame.K_F5):
             self._panel_dirty = False
             self._panel_dirty_label = ""
             self.scenario = load_scenario(self.config_path)
             self._apply_control_scheme_rotation_mode()
             self._rebuild_for_scenario("Reloaded scenario from disk")
-        elif self._event_matches(event, pygame.K_F6):
+        elif self.tuning_enabled and self._event_matches(event, pygame.K_F6):
             self._commit_panel_adjustments()
             save_path = self.scenario.source_path or self.config_path
             save_scenario(self.scenario, save_path)
@@ -454,9 +463,14 @@ class SandboxGame:
             "조작",
             self._control_help_line(),
             "R 리셋, P 일시정지, 1/2/3 카메라, Z/X 줌",
-            "T 패널, F5 다시 불러오기, F6 저장",
-            "좌/우는 숫자만 먼저 바뀌고, 떼는 순간 적용됩니다",
         ]
+        if self.tuning_enabled:
+            control_text.extend(
+                [
+                    "T 패널, F5 다시 불러오기, F6 저장",
+                    "좌/우는 숫자만 먼저 바뀌고, 떼는 순간 적용됩니다",
+                ]
+            )
         y = world_rect.height - 108
         for line in control_text:
             text = self.small_font.render(line, True, (197, 203, 220))
@@ -1097,11 +1111,13 @@ class SandboxGame:
 
     def _control_message(self) -> str:
         """Return the startup hint text for the active control scheme."""
-        return (
-            "W/S, A/D, J/L로 조작. 방향키로 파라미터를 조정하세요."
-            if self.control_scheme == "jl"
-            else "W/S, A/D, Q/E로 조작. 방향키로 파라미터를 조정하세요."
-        )
+        if self.control_scheme == "jl":
+            base = "W/S, A/D, J/L로 조작."
+        else:
+            base = "W/S, A/D, Q/E로 조작."
+        if self.tuning_enabled:
+            return f"{base} 방향키로 파라미터를 조정하세요."
+        return base
 
     def _control_help_line(self) -> str:
         """Return the short help text shown in the HUD for the control scheme."""
@@ -1438,6 +1454,18 @@ class SandboxGame:
         return params
 
 
-def run_game(config_path: Path, width: int = 1440, height: int = 900, control_scheme: str = "qe") -> None:
+def run_game(
+    config_path: Path,
+    width: int = 1440,
+    height: int = 900,
+    control_scheme: str = "qe",
+    tuning_enabled: bool = False,
+) -> None:
     """Convenience function used by the CLI to launch the pygame sandbox."""
-    SandboxGame(config_path=config_path, width=width, height=height, control_scheme=control_scheme).run()
+    SandboxGame(
+        config_path=config_path,
+        width=width,
+        height=height,
+        control_scheme=control_scheme,
+        tuning_enabled=tuning_enabled,
+    ).run()

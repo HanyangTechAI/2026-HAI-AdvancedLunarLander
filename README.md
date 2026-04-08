@@ -28,11 +28,18 @@ pip install uv
 uv sync
 ```
 
-다음 명령어로 게임 플레이해보면서 환경 가중치 파일 수정 가능함.
---config 뒤에 수정할 toml 파일 지정하시면 됨.
+순수 플레이 모드.
+오른쪽 튜닝 패널 없이 현재 시나리오만 플레이함.
 
 ```bash
 uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml
+```
+
+튜닝 모드.
+오른쪽 패널에서 TOML 파라미터를 바로 수정하고 저장 가능함.
+
+```bash
+uv run -m advanced_lunar_lander tune --config configs/default_solar_system.toml
 ```
 
 `Q/E` 제자리 회전 모드:
@@ -45,6 +52,12 @@ uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml 
 
 ```bash
 uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml --control-scheme jl
+```
+
+튜닝 모드에서도 동일하게 `--control-scheme` 사용 가능:
+
+```bash
+uv run -m advanced_lunar_lander tune --config configs/default_solar_system.toml --control-scheme jl
 ```
 
 헤드리스(창 안뜨는거) 시뮬레이션:
@@ -68,6 +81,6 @@ uv run pytest
 ## 비고
 
 - `gymnasium` custom environment는 물리엔진을 직접 감싼 래퍼임.
-- `pygame` 플레이어는 TOML을 실시간으로 수정하고 저장하는 역할.
+- `play`는 순수 플레이어이고, `tune`은 TOML을 실시간으로 수정하고 저장하는 튜닝 플레이어임.
 - 시나리오를 위한 환경 파라미터 변경은 [`configs/default_solar_system.toml`](./configs/default_solar_system.toml)를 바탕으로 수정하면 됨.
 - 액션 Space와 각 액션의 의미는 회전 모드에 따라 달라질 수 있으니, [`ACTION_MODES.md`](./ACTION_MODES.md)를 확인해보고 최종 결정된 것만 남기자.

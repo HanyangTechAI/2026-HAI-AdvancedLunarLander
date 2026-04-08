@@ -1,10 +1,12 @@
 """Command-line entry points for the Advanced Lunar Lander subsystem.
 
-This module exists for two audiences:
+This module exposes two interactive pygame modes:
 
-- Users who want a simple `play`, `simulate`, or `env-demo` command.
-- Developers who want a compact example of how the shared simulation objects are
-  instantiated outside a training loop.
+- `play`: pure playable mode with no tuning panel.
+- `tune`: the same sandbox plus the right-side live parameter editor.
+
+It also keeps the headless `simulate` and `env-demo` helpers for deterministic
+rollouts and Gymnasium smoke tests.
 """
 
 from __future__ import annotations
@@ -25,11 +27,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Advanced Lunar Lander sandbox")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    play_parser = subparsers.add_parser("play", help="Launch the pygame sandbox")
+    play_parser = subparsers.add_parser("play", help="Launch the pure playable pygame mode")
     play_parser.add_argument("--config", type=Path, default=_default_config_path())
     play_parser.add_argument("--width", type=int, default=1440)
     play_parser.add_argument("--height", type=int, default=900)
     play_parser.add_argument("--control-scheme", choices=("qe", "jl"), default="qe")
+
+    tune_parser = subparsers.add_parser("tune", help="Launch the pygame sandbox with the tuning panel")
+    tune_parser.add_argument("--config", type=Path, default=_default_config_path())
+    tune_parser.add_argument("--width", type=int, default=1440)
+    tune_parser.add_argument("--height", type=int, default=900)
+    tune_parser.add_argument("--control-scheme", choices=("qe", "jl"), default="qe")
 
     sim_parser = subparsers.add_parser("simulate", help="Run a headless deterministic rollout")
     sim_parser.add_argument("--config", type=Path, default=_default_config_path())
@@ -51,6 +59,19 @@ def main() -> None:
             width=args.width,
             height=args.height,
             control_scheme=args.control_scheme,
+            tuning_enabled=False,
+        )
+        return
+
+    if args.command == "tune":
+        from advanced_lunar_lander.game.playable import run_game
+
+        run_game(
+            config_path=args.config,
+            width=args.width,
+            height=args.height,
+            control_scheme=args.control_scheme,
+            tuning_enabled=True,
         )
         return
 
