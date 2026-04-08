@@ -28,15 +28,13 @@ pip install uv
 uv sync
 ```
 
-순수 플레이 모드.
-오른쪽 튜닝 패널 없이 현재 시나리오만 플레이함.
+순수 플레이 모드 (튜닝 패널 없이 선택한 toml 시나리오로 플레이 가능)
 
 ```bash
 uv run -m advanced_lunar_lander play --config configs/default_solar_system.toml
 ```
 
-튜닝 모드.
-오른쪽 패널에서 TOML 파라미터를 바로 수정하고 저장 가능함.
+튜닝 모드 (기존에 사용하던거. 오른쪽 패널에서 TOML 파라미터를 바로 수정하고 저장 가능)
 
 ```bash
 uv run -m advanced_lunar_lander tune --config configs/default_solar_system.toml
