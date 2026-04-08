@@ -1,0 +1,127 @@
+name = "Four Planet Tutorial"
+time_step = 0.0333333333
+max_episode_steps = 3600
+world_boundary = 30450.0
+
+[mission]
+source_planet = "Aster"
+target_planet = "Brim"
+
+[rules]
+randomize_planet_phases_on_reset = false
+terminate_on_success = true
+terminate_on_wrong_body_landing = true
+terminate_on_hull_failure = true
+terminate_on_escape = true
+terminate_on_timeout = true
+damage_enabled = true
+landing_hold_time = 0.0
+
+[sun]
+name = "Helios"
+kind = "sun"
+radius = 240.0
+gravity_parameter = 1000000.0
+surface_friction = 0.25
+orbit_radius = 0.0
+orbit_period = 1.0
+color = [255, 196, 64]
+landing_pad_angle = 0.0
+landing_pad_half_angle = 0.0
+safe_landing_speed = 0.0
+safe_landing_tilt = 0.0
+safe_angular_speed = 0.0
+phase = 0.0
+
+[ship]
+radius = 8.0
+dry_mass = 10.0
+hull_integrity = 240.0
+leg_integrity = 90.0
+fuel_capacity = 1500.0
+fuel_burn_rate = 1.2
+main_thruster_force = 125.0
+lateral_thruster_force = 42.0
+offset_thruster_force = 34.0
+offset_thruster_torque = 14.0
+angular_thruster_torque = 28.0
+rotation_control_mode = "constant"
+constant_rotation_speed = 0.45
+idle_angular_brake_acceleration = 1.2
+leg_joint_lower_angle = 0.4
+leg_joint_upper_angle = 0.5
+leg_joint_motor_speed = 3.0
+leg_joint_max_torque = 120.0
+leg_joint_damping = 2.2
+leg_friction = 0.4
+linear_damping = 0.01
+angular_damping = 0.03
+initial_altitude = 14.0
+initial_surface_offset = 0.0
+initial_angle_offset = 0.0
+initial_relative_velocity = [0.0, 0.0]
+color = [240, 245, 250]
+
+[[planets]]
+name = "Aster"
+kind = "planet"
+radius = 36.0
+gravity_parameter = 20000.0
+surface_friction = 0.25
+orbit_radius = 720.0
+orbit_period = 100.0
+color = [100, 198, 255]
+landing_pad_angle = 2.3
+landing_pad_half_angle = 0.22
+safe_landing_speed = 17.0
+safe_landing_tilt = 0.45
+safe_angular_speed = 1.1
+phase = 0.2
+
+[[planets]]
+name = "Brim"
+kind = "planet"
+radius = 48.0
+gravity_parameter = 30000.0
+surface_friction = 0.25
+orbit_radius = 1390.0
+orbit_period = 270.0
+color = [123, 223, 124]
+landing_pad_angle = -1.0
+landing_pad_half_angle = 0.18
+safe_landing_speed = 18.0
+safe_landing_tilt = 0.42
+safe_angular_speed = 1.0
+phase = 2.1
+
+[[planets]]
+name = "Cinder"
+kind = "planet"
+radius = 62.0
+gravity_parameter = 45000.0
+surface_friction = 0.25
+orbit_radius = 2250.0
+orbit_period = 550.0
+color = [255, 139, 86]
+landing_pad_angle = 0.65
+landing_pad_half_angle = 0.16
+safe_landing_speed = 19.0
+safe_landing_tilt = 0.38
+safe_angular_speed = 0.95
+phase = 1.2
+
+[[planets]]
+name = "Dusk"
+kind = "planet"
+radius = 80.0
+gravity_parameter = 65000.0
+surface_friction = 0.25
+orbit_radius = 3010.0
+orbit_period = 850.0
+color = [196, 166, 255]
+landing_pad_angle = -2.2
+landing_pad_half_angle = 0.14
+safe_landing_speed = 20.0
+safe_landing_tilt = 0.35
+safe_angular_speed = 0.9
+phase = 2.8
