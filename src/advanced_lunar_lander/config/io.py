@@ -31,12 +31,11 @@ def _parse_body(data: dict[str, object], legacy_gravity_scale: float | None = No
         kind=str(data.get("kind", "planet")),
         radius=float(data["radius"]),
         gravity_parameter=gravity_parameter,
+        surface_friction=float(data.get("surface_friction", 0.25)),
         orbit_radius=float(data.get("orbit_radius", 0.0)),
         orbit_period=float(data.get("orbit_period", 1.0)),
         phase=float(data["phase"]) if "phase" in data else None,
         color=tuple(int(c) for c in data.get("color", (255, 255, 255))),
-        landing_pad_angle=float(data.get("landing_pad_angle", 0.0)),
-        landing_pad_half_angle=float(data.get("landing_pad_half_angle", 0.0)),
         safe_landing_speed=float(data.get("safe_landing_speed", 0.0)),
         safe_landing_tilt=float(data.get("safe_landing_tilt", 0.0)),
         safe_angular_speed=float(data.get("safe_angular_speed", 0.0)),
@@ -57,11 +56,14 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
     mission_raw = dict(raw["mission"])
     rules_raw = dict(raw.get("rules", {}))
 
+    rotation_mode_raw = str(ship_raw.get("rotation_control_mode", "constant")).lower()
+    rotation_mode = "acceleration" if rotation_mode_raw == "torque" else rotation_mode_raw
+    if rotation_mode not in {"constant", "acceleration"}:
+        rotation_mode = "constant"
+
     ship = ShipConfig(
         radius=float(ship_raw["radius"]),
         dry_mass=float(ship_raw["dry_mass"]),
-        hull_integrity=float(ship_raw.get("hull_integrity", 240.0)),
-        leg_integrity=float(ship_raw.get("leg_integrity", 90.0)),
         fuel_capacity=float(ship_raw["fuel_capacity"]),
         fuel_burn_rate=float(ship_raw["fuel_burn_rate"]),
         main_thruster_force=float(ship_raw["main_thruster_force"]),
@@ -69,13 +71,15 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
         offset_thruster_force=float(ship_raw["offset_thruster_force"]),
         offset_thruster_torque=float(ship_raw["offset_thruster_torque"]),
         angular_thruster_torque=float(ship_raw["angular_thruster_torque"]),
-        rotation_control_mode=str(ship_raw.get("rotation_control_mode", "constant")),
+        rotation_control_mode=rotation_mode,
         constant_rotation_speed=float(ship_raw.get("constant_rotation_speed", 0.45)),
+        idle_angular_brake_acceleration=float(ship_raw.get("idle_angular_brake_acceleration", 1.2)),
         leg_joint_lower_angle=float(ship_raw.get("leg_joint_lower_angle", 0.4)),
-        leg_joint_upper_angle=float(ship_raw.get("leg_joint_upper_angle", 0.9)),
-        leg_joint_motor_speed=float(ship_raw.get("leg_joint_motor_speed", 0.3)),
-        leg_joint_max_torque=float(ship_raw.get("leg_joint_max_torque", 12.0)),
-        leg_joint_damping=float(ship_raw.get("leg_joint_damping", 0.5)),
+        leg_joint_upper_angle=float(ship_raw.get("leg_joint_upper_angle", 0.5)),
+        leg_joint_motor_speed=float(ship_raw.get("leg_joint_motor_speed", 3.0)),
+        leg_joint_max_torque=float(ship_raw.get("leg_joint_max_torque", 252.0)),
+        leg_joint_damping=float(ship_raw.get("leg_joint_damping", 2.2)),
+        leg_friction=float(ship_raw.get("leg_friction", 0.4)),
         linear_damping=float(ship_raw.get("linear_damping", 0.0)),
         angular_damping=float(ship_raw.get("angular_damping", 0.0)),
         initial_altitude=float(ship_raw.get("initial_altitude", 0.0)),
@@ -131,10 +135,8 @@ def save_scenario(scenario: ScenarioConfig, path: str | Path) -> None:
         f"randomize_planet_phases_on_reset = {str(scenario.rules.randomize_planet_phases_on_reset).lower()}",
         f"terminate_on_success = {str(scenario.rules.terminate_on_success).lower()}",
         f"terminate_on_wrong_body_landing = {str(scenario.rules.terminate_on_wrong_body_landing).lower()}",
-        f"terminate_on_hull_failure = {str(scenario.rules.terminate_on_hull_failure).lower()}",
         f"terminate_on_escape = {str(scenario.rules.terminate_on_escape).lower()}",
         f"terminate_on_timeout = {str(scenario.rules.terminate_on_timeout).lower()}",
-        f"damage_enabled = {str(scenario.rules.damage_enabled).lower()}",
         f"landing_hold_time = {scenario.rules.landing_hold_time}",
     ]
     if scenario.sun is not None:
@@ -157,11 +159,10 @@ def _body_to_toml(body: BodyConfig) -> list[str]:
         f'kind = "{body.kind}"',
         f"radius = {body.radius}",
         f"gravity_parameter = {body.gravity_parameter}",
+        f"surface_friction = {body.surface_friction}",
         f"orbit_radius = {body.orbit_radius}",
         f"orbit_period = {body.orbit_period}",
         f"color = [{body.color[0]}, {body.color[1]}, {body.color[2]}]",
-        f"landing_pad_angle = {body.landing_pad_angle}",
-        f"landing_pad_half_angle = {body.landing_pad_half_angle}",
         f"safe_landing_speed = {body.safe_landing_speed}",
         f"safe_landing_tilt = {body.safe_landing_tilt}",
         f"safe_angular_speed = {body.safe_angular_speed}",
@@ -173,8 +174,6 @@ def _ship_to_toml(ship: ShipConfig) -> list[str]:
     return [
         f"radius = {ship.radius}",
         f"dry_mass = {ship.dry_mass}",
-        f"hull_integrity = {ship.hull_integrity}",
-        f"leg_integrity = {ship.leg_integrity}",
         f"fuel_capacity = {ship.fuel_capacity}",
         f"fuel_burn_rate = {ship.fuel_burn_rate}",
         f"main_thruster_force = {ship.main_thruster_force}",
@@ -184,11 +183,13 @@ def _ship_to_toml(ship: ShipConfig) -> list[str]:
         f"angular_thruster_torque = {ship.angular_thruster_torque}",
         f'rotation_control_mode = "{ship.rotation_control_mode}"',
         f"constant_rotation_speed = {ship.constant_rotation_speed}",
+        f"idle_angular_brake_acceleration = {ship.idle_angular_brake_acceleration}",
         f"leg_joint_lower_angle = {ship.leg_joint_lower_angle}",
         f"leg_joint_upper_angle = {ship.leg_joint_upper_angle}",
         f"leg_joint_motor_speed = {ship.leg_joint_motor_speed}",
         f"leg_joint_max_torque = {ship.leg_joint_max_torque}",
         f"leg_joint_damping = {ship.leg_joint_damping}",
+        f"leg_friction = {ship.leg_friction}",
         f"linear_damping = {ship.linear_damping}",
         f"angular_damping = {ship.angular_damping}",
         f"initial_altitude = {ship.initial_altitude}",

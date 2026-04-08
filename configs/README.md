@@ -37,16 +37,13 @@
 
 - `terminate_on_success`
 - `terminate_on_wrong_body_landing`
-- `terminate_on_hull_failure`
 - `terminate_on_escape`
 - `terminate_on_timeout`
 
-`[ship]` 섹션에서는 `Q/E` 회전 입력 방식도 바꿀 수 있습니다.
-
-- `rotation_control_mode = "constant"`: 누르는 동안 일정 각속도로 회전
-- `rotation_control_mode = "torque"`: 각가속도 토크를 누적
+`[ship]` 섹션에서는 `Q/E` 회전 속도, 무입력 자동 감속, 다리 조인트 값을 튜닝할 수 있습니다.
 
 참고:
 
-- `rotation_control_mode`는 `uv run -m advanced_lunar_lander play --control-scheme qe ...`로 실행했을 때의 `Q/E` 입력에 적용됩니다.
+- `constant_rotation_speed`는 `uv run -m advanced_lunar_lander play --control-scheme qe ...`로 실행했을 때의 `Q/E` 입력에 적용됩니다.
 - `uv run -m advanced_lunar_lander play --control-scheme jl ...`로 실행하면 조작키는 `WASDJL`만 활성화되고 `Q/E`는 비활성화됩니다.
+- 액션 의미가 모드에 따라 어떻게 달라지는지는 루트 문서 [`ACTION_MODES.md`](/Users/younhj/Desktop/Projects/2026-HAI-AdvancedLunarLander/ACTION_MODES.md)에 정리돼 있습니다.

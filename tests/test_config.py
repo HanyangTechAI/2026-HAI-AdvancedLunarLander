@@ -35,6 +35,4 @@ def test_load_lab_scenario_with_rules() -> None:
     lab = load_scenario(Path("configs/lab_solar_system.toml"))
     assert lab.rules.randomize_planet_phases_on_reset is True
     assert lab.rules.terminate_on_success is False
-    assert lab.rules.terminate_on_hull_failure is False
-    assert lab.rules.damage_enabled is False
     assert any(planet.phase is None for planet in lab.planets)

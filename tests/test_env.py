@@ -17,6 +17,7 @@ def test_environment_observation_shape_and_state_fields() -> None:
     assert "leg_contacts" in info["ship"]
     assert "leg_angles" in info["ship"]
     assert "fuel" in info["ship"]
+    assert "cumulative_total_impact" in info["ship"]
     assert info["ship"]["leg_contacts"].shape == (2,)
     assert info["ship"]["leg_angles"].shape == (2,)
 
@@ -66,4 +67,4 @@ def test_lab_environment_does_not_terminate_immediately_on_contacts() -> None:
             break
     assert terminated is False
     assert truncated is False
-    assert info["ship"]["hull_health"] >= 0.0
+    assert info["ship"]["cumulative_total_impact"] >= 0.0

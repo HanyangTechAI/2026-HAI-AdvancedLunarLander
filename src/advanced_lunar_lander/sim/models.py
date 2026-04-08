@@ -29,12 +29,11 @@ class BodyConfig:
     kind: str
     radius: float
     gravity_parameter: float
+    surface_friction: float
     orbit_radius: float
     orbit_period: float
     phase: float | None
     color: tuple[int, int, int]
-    landing_pad_angle: float
-    landing_pad_half_angle: float
     safe_landing_speed: float
     safe_landing_tilt: float
     safe_angular_speed: float
@@ -46,8 +45,6 @@ class ShipConfig:
 
     radius: float
     dry_mass: float
-    hull_integrity: float
-    leg_integrity: float
     fuel_capacity: float
     fuel_burn_rate: float
     main_thruster_force: float
@@ -57,11 +54,13 @@ class ShipConfig:
     angular_thruster_torque: float
     rotation_control_mode: str
     constant_rotation_speed: float
+    idle_angular_brake_acceleration: float
     leg_joint_lower_angle: float
     leg_joint_upper_angle: float
     leg_joint_motor_speed: float
     leg_joint_max_torque: float
     leg_joint_damping: float
+    leg_friction: float
     linear_damping: float
     angular_damping: float
     initial_altitude: float
@@ -169,11 +168,11 @@ class ShipState:
     leg_contacts: np.ndarray
     leg_angles: np.ndarray
     leg_angular_velocities: np.ndarray
-    leg_health: np.ndarray
-    legs_attached: np.ndarray
     fuel: float
     current_mass: float
-    hull_health: float
+    cumulative_hull_impact: float
+    cumulative_leg_impacts: np.ndarray
+    cumulative_total_impact: float
     last_action: np.ndarray = field(default_factory=lambda: np.zeros(4, dtype=np.float64))
 
 
@@ -185,9 +184,7 @@ class ContactReport:
     relative_speed: float
     angular_speed: float
     tilt_error: float
-    within_pad: bool
     safe_speed: bool
-    safe_tilt: bool
     safe_spin: bool
     landed: bool
     hull_contact: bool

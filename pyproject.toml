@@ -9,6 +9,7 @@ description = "A 2D interplanetary landing simulator with Gymnasium and pygame."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+  "box2d-py>=2.3.8",
   "gymnasium>=1.0.0",
   "numpy>=2.0.0",
   "pygame>=2.6.0",

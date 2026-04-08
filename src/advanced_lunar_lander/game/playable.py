@@ -18,7 +18,6 @@ import numpy as np
 import pygame
 
 from advanced_lunar_lander.config import load_scenario, save_scenario
-from advanced_lunar_lander.sim.models import BodyState
 from advanced_lunar_lander.sim.physics import SolarSystemSimulation, ship_hull_local_points
 
 
@@ -118,6 +117,7 @@ class SandboxGame:
             raise ValueError("control_scheme must be 'qe' or 'jl'")
         self.config_path = config_path
         self.scenario = load_scenario(config_path)
+        self._apply_control_scheme_rotation_mode()
         self.simulation = SolarSystemSimulation(self.scenario)
         self.result = self.simulation.reset()
         self.tunable_params = self._build_tunable_params()
@@ -215,6 +215,7 @@ class SandboxGame:
             self._panel_dirty = False
             self._panel_dirty_label = ""
             self.scenario = load_scenario(self.config_path)
+            self._apply_control_scheme_rotation_mode()
             self._rebuild_for_scenario("Reloaded scenario from disk")
         elif self._event_matches(event, pygame.K_F6):
             self._commit_panel_adjustments()
@@ -315,32 +316,6 @@ class SandboxGame:
             position = self._world_to_screen(body.position, camera_center, world_rect, zoom)
             radius = max(3, int(body.config.radius * zoom))
             pygame.draw.circle(self.screen, body.config.color, position, radius)
-            if body.kind == "planet":
-                self._draw_landing_pad(body, world_rect, camera_center, zoom)
-
-    def _draw_landing_pad(
-        self,
-        body: BodyState,
-        world_rect: pygame.Rect,
-        camera_center: np.ndarray,
-        zoom: float,
-    ) -> None:
-        """Draw the angular landing window used by the contact logic."""
-        pad_angle = body.config.landing_pad_angle
-        half_angle = body.config.landing_pad_half_angle
-        inner = body.config.radius - 1.5
-        outer = body.config.radius + 3.5
-        start = body.position + np.array([cos(pad_angle - half_angle), sin(pad_angle - half_angle)]) * inner
-        end = body.position + np.array([cos(pad_angle + half_angle), sin(pad_angle + half_angle)]) * inner
-        outer_start = body.position + np.array([cos(pad_angle - half_angle), sin(pad_angle - half_angle)]) * outer
-        outer_end = body.position + np.array([cos(pad_angle + half_angle), sin(pad_angle + half_angle)]) * outer
-        pad_points = [
-            self._world_to_screen(start, camera_center, world_rect, zoom),
-            self._world_to_screen(outer_start, camera_center, world_rect, zoom),
-            self._world_to_screen(outer_end, camera_center, world_rect, zoom),
-            self._world_to_screen(end, camera_center, world_rect, zoom),
-        ]
-        pygame.draw.lines(self.screen, (248, 242, 157), False, pad_points, 2)
 
     def _draw_ship(
         self,
@@ -454,7 +429,8 @@ class SandboxGame:
             f"각속도: {angular_velocity:+7.3f} / 크기 {abs(angular_velocity):7.3f}",
             f"각가속도: {angular_acceleration:+7.3f} / 크기 {abs(angular_acceleration):7.3f}",
             f"연료: {self.result.ship.fuel:7.2f}",
-            f"몸체 체력: {self.result.ship.hull_health:7.2f}",
+            f"몸체 누적 충격: {self.result.ship.cumulative_hull_impact:7.2f}",
+            f"다리 누적 충격: {self.result.ship.cumulative_leg_impacts[0]:6.2f}, {self.result.ship.cumulative_leg_impacts[1]:6.2f}",
             f"다리 각도: {self.result.ship.leg_angles[0]:5.2f}, {self.result.ship.leg_angles[1]:5.2f}",
             f"다리 각속도: {self.result.ship.leg_angular_velocities[0]:+5.2f}, {self.result.ship.leg_angular_velocities[1]:+5.2f}",
             f"회전 방향: {self.result.ship.rotation_direction:+.0f}",
@@ -650,8 +626,16 @@ class SandboxGame:
 
     def _rebuild_for_scenario(self, message: str) -> None:
         """Refresh editable bindings and restart after a parameter change."""
+        self._apply_control_scheme_rotation_mode()
         self.tunable_params = self._build_tunable_params()
         self._reset_simulation(message)
+
+    def _apply_control_scheme_rotation_mode(self) -> None:
+        """Keep the ship rotation mode aligned with the selected keyboard scheme."""
+        if self.control_scheme == "qe":
+            self.scenario.ship.rotation_control_mode = "constant"
+        else:
+            self.scenario.ship.rotation_control_mode = "jl_constant"
 
     def _notify(self, message: str) -> None:
         """Show a short transient message in the HUD."""
@@ -1122,7 +1106,7 @@ class SandboxGame:
     def _control_help_line(self) -> str:
         """Return the short help text shown in the HUD for the control scheme."""
         if self.control_scheme == "jl":
-            return "W/S 메인, A/D 측면, J/L 오프셋 회전"
+            return "W/S 메인, A/D 측면, J/L 이동+회전, 무입력 공중 자동 감속"
         return "W/S 메인, A/D 측면, Q/E 회전"
 
     def _build_tunable_params(self) -> list[TunableParameter]:
@@ -1161,16 +1145,6 @@ class SandboxGame:
                 formatter=toggle_formatter,
             ),
             TunableParameter(
-                "rules.terminate_on_hull_failure",
-                "몸체 파손 시 종료",
-                getter=lambda: 1.0 if rules.terminate_on_hull_failure else 0.0,
-                setter=lambda value: setattr(rules, "terminate_on_hull_failure", value >= 0.5),
-                step=1.0,
-                minimum=0.0,
-                maximum=1.0,
-                formatter=toggle_formatter,
-            ),
-            TunableParameter(
                 "rules.terminate_on_escape",
                 "경계 이탈 시 종료",
                 getter=lambda: 1.0 if rules.terminate_on_escape else 0.0,
@@ -1185,16 +1159,6 @@ class SandboxGame:
                 "시간 초과 시 종료",
                 getter=lambda: 1.0 if rules.terminate_on_timeout else 0.0,
                 setter=lambda value: setattr(rules, "terminate_on_timeout", value >= 0.5),
-                step=1.0,
-                minimum=0.0,
-                maximum=1.0,
-                formatter=toggle_formatter,
-            ),
-            TunableParameter(
-                "rules.damage_enabled",
-                "충돌 데미지 사용",
-                getter=lambda: 1.0 if rules.damage_enabled else 0.0,
-                setter=lambda value: setattr(rules, "damage_enabled", value >= 0.5),
                 step=1.0,
                 minimum=0.0,
                 maximum=1.0,
@@ -1244,6 +1208,15 @@ class SandboxGame:
                         step=500.0,
                         minimum=1.0,
                     ),
+                    TunableParameter(
+                        "sun.surface_friction",
+                        "태양 표면 마찰",
+                        getter=lambda: self.scenario.sun.surface_friction,
+                        setter=lambda value: setattr(self.scenario.sun, "surface_friction", value),
+                        step=0.05,
+                        minimum=0.0,
+                        maximum=5.0,
+                    ),
                 ]
             )
         planet_params: list[TunableParameter] = []
@@ -1267,6 +1240,15 @@ class SandboxGame:
                         setter=lambda value, planet=planet: setattr(planet, "gravity_parameter", value),
                         step=25.0,
                         minimum=1.0,
+                    ),
+                    TunableParameter(
+                        f"{prefix}.surface_friction",
+                        f"{planet.name} 표면 마찰",
+                        getter=lambda planet=planet: planet.surface_friction,
+                        setter=lambda value, planet=planet: setattr(planet, "surface_friction", value),
+                        step=0.05,
+                        minimum=0.0,
+                        maximum=5.0,
                     ),
                     TunableParameter(
                         f"{prefix}.orbit_radius",
@@ -1315,14 +1297,6 @@ class SandboxGame:
                     minimum=1.0,
                 ),
                 TunableParameter(
-                    "ship.hull_integrity",
-                    "몸체 내구도",
-                    getter=lambda: ship.hull_integrity,
-                    setter=lambda value: setattr(ship, "hull_integrity", value),
-                    step=10.0,
-                    minimum=1.0,
-                ),
-                TunableParameter(
                     "ship.leg_joint_lower_angle",
                     "다리 최소 각도",
                     getter=lambda: ship.leg_joint_lower_angle,
@@ -1363,6 +1337,15 @@ class SandboxGame:
                     setter=lambda value: setattr(ship, "leg_joint_damping", value),
                     step=0.1,
                     minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.leg_friction",
+                    "다리 마찰",
+                    getter=lambda: ship.leg_friction,
+                    setter=lambda value: setattr(ship, "leg_friction", value),
+                    step=0.05,
+                    minimum=0.0,
+                    maximum=5.0,
                 ),
                 TunableParameter(
                     "ship.fuel_capacity",
@@ -1414,10 +1397,18 @@ class SandboxGame:
                 ),
                 TunableParameter(
                     "ship.angular_torque",
-                    "내부 회전 토크",
+                    "회전 가감속 세기",
                     getter=lambda: ship.angular_thruster_torque,
                     setter=lambda value: setattr(ship, "angular_thruster_torque", value),
                     step=0.5,
+                    minimum=0.0,
+                ),
+                TunableParameter(
+                    "ship.idle_angular_brake_acceleration",
+                    "JL 자동 감속 각가속도",
+                    getter=lambda: ship.idle_angular_brake_acceleration,
+                    setter=lambda value: setattr(ship, "idle_angular_brake_acceleration", value),
+                    step=0.1,
                     minimum=0.0,
                 ),
                 TunableParameter(
@@ -1433,20 +1424,6 @@ class SandboxGame:
         if self.control_scheme == "qe":
             params.extend(
                 [
-                TunableParameter(
-                    "ship.rotation_control_mode",
-                    "QE 회전 입력 방식",
-                    getter=lambda: 0.0 if ship.rotation_control_mode == "constant" else 1.0,
-                    setter=lambda value: setattr(
-                        ship,
-                        "rotation_control_mode",
-                        "constant" if value < 0.5 else "torque",
-                    ),
-                    step=1.0,
-                    minimum=0.0,
-                    maximum=1.0,
-                    formatter=lambda value: "상수 각속도" if value < 0.5 else "토크",
-                ),
                 TunableParameter(
                     "ship.constant_rotation_speed",
                     "QE 목표 각속도",

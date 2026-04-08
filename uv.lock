@@ -7,6 +7,7 @@ name = "advanced-lunar-lander"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "box2d-py" },
     { name = "gymnasium" },
     { name = "numpy" },
     { name = "pygame" },
@@ -19,6 +20,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "box2d-py", specifier = ">=2.3.8" },
     { name = "gymnasium", specifier = ">=1.0.0" },
     { name = "numpy", specifier = ">=2.0.0" },
     { name = "pygame", specifier = ">=2.6.0" },
@@ -26,6 +28,12 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=7.4.0" }]
+
+[[package]]
+name = "box2d-py"
+version = "2.3.8"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/c2/ab05b5329dc4416b5ee5530f0625a79c394a3e3c10abe0812b9345256451/box2d-py-2.3.8.tar.gz", hash = "sha256:bdacfbbc56079bb317548efe49d3d5a86646885cc27f4a2ee97e4b2960921ab7", size = 374458, upload-time = "2018-11-17T00:50:51.363Z" }
 
 [[package]]
 name = "cloudpickle"

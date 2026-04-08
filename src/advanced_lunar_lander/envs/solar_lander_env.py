@@ -88,8 +88,9 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
         reward -= 0.0008 * result.ship.local_velocity[0] * result.ship.local_velocity[0]
 
         if result.contact is not None and result.contact.body_name == self.scenario.mission.target_planet:
-            reward += 0.35 if result.contact.within_pad else -0.15
             reward += 0.25 * float(result.ship.leg_contacts.sum())
+            if result.contact.safe_speed and result.contact.safe_spin and not result.contact.hull_contact:
+                reward += 0.2
 
         if result.success:
             reward += 350.0
@@ -147,8 +148,6 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
             config.gravity_parameter,
             config.orbit_radius,
             config.orbit_period,
-            config.landing_pad_angle,
-            config.landing_pad_half_angle,
             float(config.name == self.scenario.mission.target_planet),
             float(config.name == self.scenario.mission.source_planet),
             float(config.kind == "sun"),
@@ -174,11 +173,11 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
                 "leg_contacts": result.ship.leg_contacts.copy(),
                 "leg_angles": result.ship.leg_angles.copy(),
                 "leg_angular_velocities": result.ship.leg_angular_velocities.copy(),
-                "leg_health": result.ship.leg_health.copy(),
-                "legs_attached": result.ship.legs_attached.copy(),
                 "fuel": result.ship.fuel,
                 "current_mass": result.ship.current_mass,
-                "hull_health": result.ship.hull_health,
+                "cumulative_hull_impact": result.ship.cumulative_hull_impact,
+                "cumulative_leg_impacts": result.ship.cumulative_leg_impacts.copy(),
+                "cumulative_total_impact": result.ship.cumulative_total_impact,
             },
             "contact": None,
             "bodies": [
@@ -199,9 +198,7 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
                 "relative_speed": result.contact.relative_speed,
                 "angular_speed": result.contact.angular_speed,
                 "tilt_error": result.contact.tilt_error,
-                "within_pad": result.contact.within_pad,
                 "safe_speed": result.contact.safe_speed,
-                "safe_tilt": result.contact.safe_tilt,
                 "safe_spin": result.contact.safe_spin,
                 "landed": result.contact.landed,
                 "hull_contact": result.contact.hull_contact,
