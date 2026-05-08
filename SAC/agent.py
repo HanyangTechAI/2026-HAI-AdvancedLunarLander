@@ -7,30 +7,37 @@ from .objectives import loss_log_alpha, loss_policy, loss_q
 
 
 class Agent(L.LightningModule):
-    def __init__(self, config, MODE):
+    def __init__(self, cfg=None, **kwargs):
         super().__init__()
-        self.save_hyperparameters(config)
-        self.config = config
+        if cfg is not None:
+            self.save_hyperparameters(cfg)
+            self.config = cfg
+        else:
+            self.save_hyperparameters(kwargs)
+            self.config = self.hparams
 
         self.q_network = TwinQNetwork(
-            config.state_dim, config.action_dim, config.q_hidden_dim
+            self.config.state_dim,
+            self.config.action_dim,
+            self.config.q_hidden_dim,
+            self.config.q_hidden_layers,
         )
         self.policy_network = PolicyNetwork(
-            config.state_dim, config.action_dim, config.policy_hidden_dim
+            self.config.state_dim,
+            self.config.action_dim,
+            self.config.policy_hidden_dim,
+            self.config.policy_hidden_layers,
         )
         self.target_q_network = TwinQNetwork(
-            config.state_dim, config.action_dim, config.q_hidden_dim
+            self.config.state_dim,
+            self.config.action_dim,
+            self.config.q_hidden_dim,
+            self.config.q_hidden_layers,
         )
         self.target_q_network.load_state_dict(self.q_network.state_dict())
-
-        self.target_entropy = (
-            config.target_entropy
-            if config.target_entropy is not None
-            else -float(config.action_dim)
-        )
         self.log_alpha = torch.nn.Parameter(torch.tensor(0.0))
 
-        self.test_mode = False if MODE == "test" else True
+        self.test_mode = False
         self.automatic_optimization = False
 
     def set_test(self, test_mode=True):

@@ -1,19 +1,29 @@
 from pathlib import Path
 import numpy as np
 import torch
+import time
 
 
 class ReplayBuffer:
-    def __init__(self, state_dim, action_dim, max_size=1e6):
-        self.max_size = int(max_size)
+    def __init__(self, cfg):
+        self.max_size = int(cfg.buffer.max_size)
         self.ptr = 0
         self.size = 0
 
-        self.states = np.empty((max_size, state_dim), dtype=np.float32)
-        self.actions = np.empty((max_size, action_dim), dtype=np.float32)
-        self.rewards = np.empty((max_size, 1), dtype=np.float32)
-        self.next_states = np.empty((max_size, state_dim), dtype=np.float32)
-        self.dones = np.empty((max_size, 1), dtype=np.float32)
+        self.states = np.empty((self.max_size, cfg.agent.state_dim), dtype=np.float32)
+        self.actions = np.empty((self.max_size, cfg.agent.action_dim), dtype=np.float32)
+        self.rewards = np.empty((self.max_size, 1), dtype=np.float32)
+        self.next_states = np.empty(
+            (self.max_size, cfg.agent.state_dim), dtype=np.float32
+        )
+        self.dones = np.empty((self.max_size, 1), dtype=np.float32)
+
+        if cfg.paths.buffer_save:
+            self.save_path = Path(cfg.paths.buffer_save)
+            self.save_path = self.save_path / f"buffer_{time.strftime('%Y-%m-%d_%H-%M-%S')}"
+
+        if cfg.paths.buffer_load:
+            self.load(cfg.paths.buffer_load)
 
     def __len__(self):
         return self.size
@@ -45,11 +55,10 @@ class ReplayBuffer:
             torch.from_numpy(self.dones[idxs]),
         )
 
-    def save(self, path: str|Path):
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
+    def save(self):
+        self.save_path.mkdir(parents=True, exist_ok=True)
         np.savez(
-            path,
+            self.save_path / f"{time.strftime('%Y-%m-%d_%H-%M-%S')}.npz",
             states=self.states[: self.size],
             actions=self.actions[: self.size],
             rewards=self.rewards[: self.size],
@@ -59,7 +68,7 @@ class ReplayBuffer:
             size=self.size,
         )
 
-    def load(self, path: str|Path):
+    def load(self, path: str):
         path = Path(path)
         data = np.load(path)
 

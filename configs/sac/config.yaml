@@ -1,0 +1,66 @@
+mode:
+  train: true
+  
+env:
+  env_id: "LunarLanderContinuous-v3"
+  env_module: null
+  render_mode: rgb_array
+
+paths:
+  output_dir: "outputs"
+
+  # dir
+  buffer_save: "outputs"
+  video_save: "outputs"
+
+  # file
+  agent_checkpoint: null
+  buffer_load: null
+
+test:
+  render_mode: human
+  episodes: 10
+
+# training options
+wandb:
+  project: "SAC-LLCont"
+  output_dir: "outputs"
+
+lightning:
+  accelerator: "auto"
+  devices: 1
+  max_steps: 30000
+  val_check_interval: 0
+  log_every_n_steps: 1
+
+checkpoint:
+  enable: true
+  every_n_train_steps: 1000
+
+agent:
+  state_dim: 8
+  action_dim: 2
+
+  q_hidden_layers: 1
+  q_hidden_dim: 256
+  policy_hidden_layers: 1
+  policy_hidden_dim: 256
+
+  q_lr: 3.0e-4
+  policy_lr: 3.0e-4
+  log_alpha_lr: 3.0e-4
+
+  gamma: 0.99
+  tau: 0.005
+  target_entropy: -2.0
+
+buffer:
+  max_size: 1000000
+
+runner:
+  batch_size: 256
+  seed: null
+  warmup_steps: 10000
+
+  video_save_episode: 10
+  buffer_save_interval: 10000

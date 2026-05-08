@@ -39,7 +39,7 @@ def loss_policy(agent, buffer_samples):
 
 
 def loss_log_alpha(agent, buffer_samples):
-    log_alpha, target_entropy = agent.log_alpha, agent.target_entropy
+    log_alpha, target_entropy = agent.log_alpha, agent.config.target_entropy
     s, a, r, s_next, done = buffer_samples
     a, log_prob = agent._sample_action(s)
     loss = -(log_alpha * (log_prob + target_entropy).detach()).mean()

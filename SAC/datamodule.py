@@ -1,7 +1,10 @@
 import gymnasium as gym
+from gymnasium.wrappers import RecordVideo
 import pytorch_lightning as L
 from torch.utils.data import DataLoader, IterableDataset
 import importlib
+import time
+from pathlib import Path
 
 
 class Dataset(IterableDataset):
@@ -14,23 +17,32 @@ class Dataset(IterableDataset):
             if len(self.buffer) >= self.batch_size:
                 yield self.buffer.sample(self.batch_size)
             else:
-                import time
-
                 time.sleep(0.1)
 
 
 class DataModule(L.LightningDataModule):
-    def __init__(self, env_id, buffer, batch_size, warmup_steps=1000, env_module=None):
+    def __init__(self, cfg, buffer):
         super().__init__()
 
-        if env_module:
-                importlib.import_module(env_module)
-                
-        self.env = gym.make(env_id)
+        if cfg.env.env_module:
+            importlib.import_module(cfg.env.env_module)
+
+        self.env = gym.make(cfg.env.env_id, render_mode=cfg.env.render_mode)
         self.buffer = buffer
-        self.batch_size = batch_size
-        self.warmup_steps = warmup_steps
+        self.batch_size = cfg.runner.batch_size
+        self.warmup_steps = cfg.runner.warmup_steps
         self.state, _ = self.env.reset()
+        self.step_count = 0
+
+        if cfg.paths.video_save:
+            self.env = RecordVideo(
+                self.env,
+                Path(cfg.paths.video_save) / f"video_{time.strftime('%Y-%m-%d_%H-%M-%S')}",
+                episode_trigger=lambda x: x % cfg.runner.video_save_episode == 0,
+            )
+            
+        self.save_buffer = cfg.paths.buffer_save
+        self.save_buffer_interval = cfg.runner.buffer_save_interval
 
     def setup(self, stage=None):
         for _ in range(self.warmup_steps):
@@ -52,6 +64,10 @@ class DataModule(L.LightningDataModule):
 
         self.buffer.add(self.state, action, reward, next_state, terminated or truncated)
         self.state = next_state
+        
+        if self.save_buffer and (self.step_count % self.save_buffer_interval == 0):
+            self.buffer.save()
+        self.step_count += 1
 
         if terminated or truncated:
             self.state, _ = self.env.reset()
