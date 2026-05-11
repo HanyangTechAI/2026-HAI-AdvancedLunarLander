@@ -152,16 +152,42 @@ class ExperienceRecorder:
     def _end_label(self):
         for record in reversed(self.records):
             info = record.info
+
             if not isinstance(info, dict):
                 continue
+
             if "reset" in info:
                 continue
-            status = info.get("status")
-            reason = info.get("reason")
+
+            status = str(info.get("status", "") or "").lower()
+            reason = str(info.get("reason", "") or "").lower()
+
+            text = f"{status} {reason}"
+
+            if "stable" in text or "landed" in text or "success" in text:
+                return "stable"
+
+            if "hull" in text or "contact" in text or "crash" in text or "collision" in text:
+                return "hull_contact"
+
+            if "timeout" in text or "time_limit" in text or "max_step" in text:
+                return "timeout"
+
+            if "escape" in text or "escaped" in text or "out_of_bounds" in text:
+                return "escaped"
+
+            if "fuel" in text:
+                return "fuel_empty"
+
+            if "manual" in text or "quit" in text or "esc" in text:
+                return "manual_exit"
+
             if reason:
                 return reason
+
             if status:
                 return status
+
         return "recording"
 
 
