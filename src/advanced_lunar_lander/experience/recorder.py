@@ -1,0 +1,144 @@
+from dataclasses import dataclass, asdict
+from pathlib import Path
+import json
+import numpy as np
+
+
+@dataclass
+class StepInfoRecord:
+    episode: int
+    step: int
+    reward: float
+    terminated: bool
+    truncated: bool
+    done: bool
+    action: object
+    info: object
+    frame_path: str = None
+
+
+class ExperienceRecorder:
+    def __init__(
+        self,
+        buffer,
+        save_dir=None,
+        save_info=True,
+        save_frames=False,
+        frame_stride=1,
+    ):
+        self.buffer = buffer
+        self.save_dir = Path(save_dir) if save_dir is not None else None
+        self.save_info = save_info
+        self.save_frames = save_frames
+        self.frame_stride = max(1, int(frame_stride))
+
+        self.current_state = None
+        self.episode = -1
+        self.step = 0
+        self.records = []
+
+        self.frame_dir = None
+        if self.save_frames and self.save_dir is not None:
+            self.frame_dir = self.save_dir / "frames"
+            self.frame_dir.mkdir(parents=True, exist_ok=True)
+
+    def reset(self, initial_state, info=None):
+        self.current_state = np.asarray(initial_state, dtype=np.float32)
+        self.episode += 1
+        self.step = 0
+        if self.save_info and info is not None:
+            self.records.append(
+                StepInfoRecord(
+                    episode=self.episode,
+                    step=-1,
+                    reward=0.0,
+                    terminated=False,
+                    truncated=False,
+                    done=False,
+                    action=None,
+                    info={"reset": info},
+                )
+            )
+
+    def record_step(self, action, next_state, reward, terminated, truncated, info=None, frame=None):
+        if self.current_state is None:
+            raise RuntimeError("ExperienceRecorder.reset() must be called before record_step().")
+
+        action_array = np.asarray(action, dtype=np.float32)
+        next_state_array = np.asarray(next_state, dtype=np.float32)
+        done = bool(terminated or truncated)
+
+        self.buffer.add(self.current_state, action_array, reward, next_state_array, done)
+
+        frame_path = self._save_frame(frame) if frame is not None else None
+        if self.save_info:
+            self.records.append(
+                StepInfoRecord(
+                    episode=self.episode,
+                    step=self.step,
+                    reward=float(reward),
+                    terminated=bool(terminated),
+                    truncated=bool(truncated),
+                    done=done,
+                    action=_to_jsonable(action_array),
+                    info=_to_jsonable(info or {}),
+                    frame_path=str(frame_path) if frame_path is not None else None,
+                )
+            )
+
+        self.current_state = next_state_array
+        self.step += 1
+
+    def save(self, save_dir=None, buffer_filename="replay_buffer.npz"):
+        output_dir = Path(save_dir) if save_dir is not None else self.save_dir
+        if output_dir is None:
+            raise ValueError("No save directory configured. Pass `save_dir` to save().")
+
+        output_dir.mkdir(parents=True, exist_ok=True)
+        paths = {}
+
+        paths["buffer"] = self.buffer.save(output_dir / buffer_filename)
+
+        if self.save_info:
+            info_path = output_dir / "infos.jsonl"
+            with info_path.open("w", encoding="utf-8") as handle:
+                for record in self.records:
+                    handle.write(json.dumps(_to_jsonable(asdict(record)), ensure_ascii=False) + "\n")
+            paths["infos"] = info_path
+
+        return paths
+
+    def _save_frame(self, frame):
+        if not self.save_frames or self.frame_dir is None:
+            return None
+        if self.step % self.frame_stride != 0:
+            return None
+
+        path_base = self.frame_dir / f"episode_{self.episode:04d}_step_{self.step:06d}"
+
+        if hasattr(frame, "get_width") and hasattr(frame, "get_height"):
+            path = path_base.with_suffix(".png")
+            import pygame
+
+            pygame.image.save(frame, path)
+            return path
+
+        path = path_base.with_suffix(".npy")
+        np.save(path, np.asarray(frame))
+        return path
+
+
+def _to_jsonable(value):
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(key): _to_jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_jsonable(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
