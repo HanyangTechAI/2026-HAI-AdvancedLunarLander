@@ -15,6 +15,7 @@ target_planet = "Brim"
 randomize_planet_phases_on_reset = false
 terminate_on_success = true
 terminate_on_wrong_body_landing = true
+terminate_on_hull_failure = true
 terminate_on_escape = true
 terminate_on_timeout = true
 landing_hold_time = 0.5

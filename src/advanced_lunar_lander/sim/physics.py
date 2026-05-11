@@ -608,8 +608,10 @@ class SolarSystemSimulation:
                 if self.scenario.rules.terminate_on_wrong_body_landing:
                     terminated = True
             elif contact.hull_contact:
-                self._status = "contact"
+                self._status = "hull_contact" if self.scenario.rules.terminate_on_hull_failure else "contact"
                 self._reason = f"Hull contact with {contact.body_name}"
+                if self.scenario.rules.terminate_on_hull_failure:
+                    terminated = True
         if _norm(self.ship.position) > self.scenario.world_boundary:
             self._status = "escaped"
             self._reason = "Ship left the configured world boundary"

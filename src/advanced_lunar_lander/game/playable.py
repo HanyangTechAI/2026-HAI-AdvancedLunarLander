@@ -157,8 +157,8 @@ class SandboxGame:
         self.selected_param = 0
         self.paused = False
         self.show_panel = tuning_enabled
-        self.camera_mode = "system"
-        self.zoom = 0.28
+        self.camera_mode = "ship"
+        self.zoom = 1
         self.focus_zoom = 3.6
         self.message = self._control_message()
         self.message_timer = 6.0
@@ -239,6 +239,8 @@ class SandboxGame:
                 frame = self.screen if self.record_frames else None
                 self.recorder.record_step(*record_payload, frame=frame)
             pygame.display.flip()
+            if self.result.terminated or self.result.truncated:
+                running = False
 
         if self.recorder is not None and len(self.recorder.buffer) > 0:
             paths = self.recorder.save()

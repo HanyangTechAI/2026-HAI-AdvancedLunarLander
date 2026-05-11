@@ -18,7 +18,7 @@ paths:
   buffer_load: null
 
 test:
-  render_mode: null
+  render_mode: human
   episodes: 10
 
 # training options
@@ -63,4 +63,5 @@ runner:
   warmup_steps: 10000
 
   video_save_episode: 10
+  video_save_interval: 10
   buffer_save_interval: 10000
