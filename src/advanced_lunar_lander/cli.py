@@ -51,6 +51,12 @@ def main() -> None:
     env_parser.add_argument("--config", type=Path, default=_default_config_path())
     env_parser.add_argument("--steps", type=int, default=120)
 
+    replay_parser = subparsers.add_parser("replay", help="Replay a saved experience buffer")
+    replay_parser.add_argument("--replay", type=Path, required=True)
+    replay_parser.add_argument("--width", type=int, default=960)
+    replay_parser.add_argument("--height", type=int, default=720)
+    replay_parser.add_argument("--fps", type=int, default=30)
+
     args = parser.parse_args()
 
     if args.command == "play":
@@ -93,6 +99,12 @@ def main() -> None:
 
     if args.command == "env-demo":
         run_env_demo(args.config, args.steps)
+        return
+
+    if args.command == "replay":
+        from advanced_lunar_lander.experience import run_replay_viewer
+
+        run_replay_viewer(args.replay, width=args.width, height=args.height, fps=args.fps)
 
 
 def run_simulation(config_path: Path, steps: int, action_text: str, trace_out: Path | None) -> None:

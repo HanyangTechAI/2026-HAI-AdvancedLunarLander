@@ -29,7 +29,8 @@ class ExperienceRecorder:
         frame_stride=1,
     ):
         self.buffer = buffer
-        self.save_dir = _session_dir(save_dir) if save_dir is not None else None
+        self.save_root = Path(save_dir) if save_dir is not None else None
+        self.save_dir = None
         self.save_info = save_info
         self.save_frames = save_frames
         self.frame_stride = max(1, int(frame_stride))
@@ -40,9 +41,6 @@ class ExperienceRecorder:
         self.records = []
 
         self.frame_dir = None
-        if self.save_frames and self.save_dir is not None:
-            self.frame_dir = self.save_dir / "frames"
-            self.frame_dir.mkdir(parents=True, exist_ok=True)
 
     def reset(self, initial_state, info=None):
         self.current_state = np.asarray(initial_state, dtype=np.float32)
@@ -93,6 +91,9 @@ class ExperienceRecorder:
 
     def save(self, save_dir=None, buffer_filename="replay_buffer.npz"):
         output_dir = Path(save_dir) if save_dir is not None else self.save_dir
+        if output_dir is None and self.save_root is not None:
+            output_dir = _session_dir(self.save_root, self._end_label())
+            self.save_dir = output_dir
         if output_dir is None:
             raise ValueError("No save directory configured. Pass `save_dir` to save().")
 
@@ -124,6 +125,13 @@ class ExperienceRecorder:
 
     def _save_frame(self, frame):
         if not self.save_frames or self.frame_dir is None:
+            if not self.save_frames or self.save_root is None:
+                return None
+            if self.save_dir is None:
+                self.save_dir = _session_dir(self.save_root, "recording")
+            self.frame_dir = self.save_dir / "frames"
+            self.frame_dir.mkdir(parents=True, exist_ok=True)
+        if self.frame_dir is None:
             return None
         if self.step % self.frame_stride != 0:
             return None
@@ -140,6 +148,21 @@ class ExperienceRecorder:
         path = path_base.with_suffix(".npy")
         np.save(path, np.asarray(frame))
         return path
+
+    def _end_label(self):
+        for record in reversed(self.records):
+            info = record.info
+            if not isinstance(info, dict):
+                continue
+            if "reset" in info:
+                continue
+            status = info.get("status")
+            reason = info.get("reason")
+            if reason:
+                return reason
+            if status:
+                return status
+        return "recording"
 
 
 def _to_jsonable(value):
@@ -158,12 +181,24 @@ def _to_jsonable(value):
     return str(value)
 
 
-def _session_dir(save_dir):
+def _session_dir(save_dir, label="recording"):
     save_dir = Path(save_dir)
     timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
-    path = save_dir / timestamp
+    name = f"{timestamp}({_safe_label(label)})"
+    path = save_dir / name
     suffix = 1
     while path.exists():
-        path = save_dir / f"{timestamp}_{suffix:02d}"
+        path = save_dir / f"{name}_{suffix:02d}"
         suffix += 1
     return path
+
+
+def _safe_label(label):
+    text = str(label or "recording")
+    safe = []
+    for char in text:
+        if char.isalnum() or char in {"-", "_"}:
+            safe.append(char)
+        elif char.isspace():
+            safe.append("_")
+    return "".join(safe).strip("_")[:80] or "recording"
