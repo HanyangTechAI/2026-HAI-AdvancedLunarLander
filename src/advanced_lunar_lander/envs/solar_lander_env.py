@@ -37,7 +37,7 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
         super().__init__()
         if scenario is None:
             if scenario_path is None:
-                scenario_path = Path(__file__).resolve().parents[3] / "configs" / "default_solar_system.toml"
+                scenario_path = Path(__file__).resolve().parents[3] / "configs" / "env" / "default_solar_system.toml"
             scenario = load_scenario(scenario_path)
         self.scenario = scenario.clone()
         self.simulation = SolarSystemSimulation(self.scenario)

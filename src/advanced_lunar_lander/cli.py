@@ -161,4 +161,4 @@ def _parse_action(text: str) -> np.ndarray:
 
 def _default_config_path() -> Path:
     """Return the repository default scenario path."""
-    return Path(__file__).resolve().parents[2] / "configs" / "default_solar_system.toml"
+    return Path(__file__).resolve().parents[2] / "configs" / "env" / "default_solar_system.toml"
