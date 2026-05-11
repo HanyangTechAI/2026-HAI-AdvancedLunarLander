@@ -1,6 +1,6 @@
 # Soft-Actor-Critic
 
-### [🇰🇷 한국어](/README.md) | [🇺🇸 English](/docs/README_en.md)
+### [🇰🇷 한국어](/docs/sac-README.md) | [🇺🇸 English](/docs/sac-README_en.md)
 
 [SAC with automatic temperature adjustment](https://arxiv.org/pdf/1812.05905) 버전 구현 코드입니다.
 

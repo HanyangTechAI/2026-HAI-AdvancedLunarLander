@@ -11,6 +11,7 @@ state evolution to `SolarSystemSimulation` and focuses on RL-facing concerns:
 
 from __future__ import annotations
 
+from math import cos, sin
 from pathlib import Path
 from typing import Any
 
@@ -20,21 +21,30 @@ from gymnasium import spaces
 
 from advanced_lunar_lander.config import load_scenario
 from advanced_lunar_lander.sim.models import BodyState, ScenarioConfig, StepResult
-from advanced_lunar_lander.sim.physics import SolarSystemSimulation
+from advanced_lunar_lander.sim.physics import SolarSystemSimulation, ship_hull_local_points
 
 
 class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
     """Continuous-control RL environment for the interplanetary lander task."""
 
-    metadata = {"render_modes": []}
+    metadata = {"render_modes": ["rgb_array"], "render_fps": 30}
 
     def __init__(
         self,
         scenario_path: str | Path | None = None,
         scenario: ScenarioConfig | None = None,
+        render_mode: str | None = None,
+        render_width: int = 960,
+        render_height: int = 720,
     ) -> None:
         """Create an environment from a scenario object or scenario file."""
         super().__init__()
+        if render_mode is not None and render_mode not in self.metadata["render_modes"]:
+            raise ValueError(f"Unsupported render_mode: {render_mode}")
+        self.render_mode = render_mode
+        self.render_width = render_width
+        self.render_height = render_height
+        self._render_surface = None
         if scenario is None:
             if scenario_path is None:
                 scenario_path = Path(__file__).resolve().parents[3] / "configs" / "env" / "default_solar_system.toml"
@@ -42,14 +52,15 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
         self.scenario = scenario.clone()
         self.simulation = SolarSystemSimulation(self.scenario)
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(4,), dtype=np.float32)
-        observation = self._build_observation(self.simulation.reset())
+        self.result = self.simulation.reset()
+        observation = self._build_observation(self.result)
         self.observation_space = spaces.Box(
             low=-np.inf,
             high=np.inf,
             shape=observation.shape,
             dtype=np.float32,
         )
-        self._last_target_distance = self._target_surface_distance(self.simulation.body_states_at(0.0))
+        self._last_target_distance = self._target_surface_distance(self.result.bodies)
 
     def reset(
         self,
@@ -63,17 +74,61 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
             self.scenario = load_scenario(options["scenario_path"]).clone()
             self.simulation = SolarSystemSimulation(self.scenario)
         self.simulation.set_seed(seed)
-        result = self.simulation.reset()
-        self._last_target_distance = self._target_surface_distance(result.bodies)
-        return self._build_observation(result), self._build_info(result)
+        self.result = self.simulation.reset()
+        self._last_target_distance = self._target_surface_distance(self.result.bodies)
+        return self._build_observation(self.result), self._build_info(self.result)
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         """Advance the simulation by one physics step."""
-        result = self.simulation.step(action)
-        observation = self._build_observation(result)
-        reward = self._build_reward(result, np.asarray(action, dtype=np.float64))
-        info = self._build_info(result)
-        return observation, reward, result.terminated, result.truncated, info
+        self.result = self.simulation.step(action)
+        observation = self._build_observation(self.result)
+        reward = self._build_reward(self.result, np.asarray(action, dtype=np.float64))
+        info = self._build_info(self.result)
+        return observation, reward, self.result.terminated, self.result.truncated, info
+
+    def render(self) -> np.ndarray | None:
+        """Render the current environment state as an RGB frame."""
+        if self.render_mode != "rgb_array":
+            return None
+
+        import pygame
+
+        if self._render_surface is None:
+            pygame.init()
+            self._render_surface = pygame.Surface((self.render_width, self.render_height))
+
+        surface = self._render_surface
+        surface.fill((7, 10, 18))
+        camera_center, zoom = self._render_camera()
+
+        for body in self.result.bodies:
+            position = self._render_world_to_screen(body.position, camera_center, zoom)
+            radius = max(3, int(body.config.radius * zoom))
+            pygame.draw.circle(surface, body.config.color, position, radius)
+            if body.name == self.scenario.mission.target_planet:
+                pygame.draw.circle(surface, (255, 232, 128), position, radius + 4, 2)
+
+        for polygon in self.simulation.leg_polygons():
+            points = [self._render_world_to_screen(point, camera_center, zoom) for point in polygon]
+            pygame.draw.polygon(surface, (185, 190, 210), points)
+            pygame.draw.polygon(surface, (36, 42, 56), points, 1)
+
+        hull_points = [
+            self._render_world_to_screen(self._ship_local_to_world(point), camera_center, zoom)
+            for point in ship_hull_local_points(self.scenario.ship.radius)
+        ]
+        pygame.draw.polygon(surface, self.scenario.ship.color, hull_points)
+        pygame.draw.polygon(surface, (25, 28, 36), hull_points, 2)
+
+        if self.result.terminated or self.result.truncated:
+            color = (120, 245, 160) if self.result.success else (255, 105, 105)
+            pygame.draw.rect(surface, color, pygame.Rect(0, 0, self.render_width, 8))
+
+        frame = pygame.surfarray.array3d(surface)
+        return np.transpose(frame, (1, 0, 2)).copy()
+
+    def close(self) -> None:
+        self._render_surface = None
 
     def _build_reward(self, result: StepResult, action: np.ndarray) -> float:
         """Compute a shaped reward that encourages progress and safe landing."""
@@ -210,3 +265,23 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
         """Measure ship-to-target distance using surface-to-surface separation."""
         target = next(body for body in bodies if body.name == self.scenario.mission.target_planet)
         return self.simulation.surface_distance_to(target)
+
+    def _render_camera(self) -> tuple[np.ndarray, float]:
+        positions = [body.position for body in self.result.bodies] + [self.result.ship.position]
+        points = np.asarray(positions, dtype=np.float64)
+        center = points.mean(axis=0)
+        span = np.ptp(points, axis=0)
+        span = max(float(span[0]), float(span[1]), self.scenario.ship.radius * 12.0, 1.0)
+        zoom = min(self.render_width, self.render_height) * 0.72 / span
+        return center, zoom
+
+    def _render_world_to_screen(self, world_position: np.ndarray, camera_center: np.ndarray, zoom: float) -> tuple[int, int]:
+        x = self.render_width // 2 + int((world_position[0] - camera_center[0]) * zoom)
+        y = self.render_height // 2 - int((world_position[1] - camera_center[1]) * zoom)
+        return x, y
+
+    def _ship_local_to_world(self, local_point: np.ndarray) -> np.ndarray:
+        angle = self.result.ship.angle
+        right = np.array([cos(angle), sin(angle)], dtype=np.float64)
+        up = np.array([-sin(angle), cos(angle)], dtype=np.float64)
+        return self.result.ship.position + right * local_point[0] + up * local_point[1]

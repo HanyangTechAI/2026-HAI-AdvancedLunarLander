@@ -19,7 +19,9 @@ import numpy as np
 import pygame
 
 from advanced_lunar_lander.config import load_scenario, save_scenario
-from advanced_lunar_lander.sim.physics import SolarSystemSimulation, ship_hull_local_points
+from advanced_lunar_lander.envs import AdvancedLunarLanderEnv
+from advanced_lunar_lander.experience import ExperienceRecorder, ReplayBuffer
+from advanced_lunar_lander.sim.physics import ship_hull_local_points
 
 
 @dataclass(slots=True)
@@ -110,6 +112,11 @@ class SandboxGame:
         height: int,
         control_scheme: str = "qe",
         tuning_enabled: bool = False,
+        record_path: Path | None = None,
+        record_buffer_size: int = 100000,
+        record_info: bool = True,
+        record_frames: bool = False,
+        record_frame_stride: int = 1,
     ):
         """Create a new interactive sandbox session."""
         pygame.init()
@@ -125,10 +132,27 @@ class SandboxGame:
             raise ValueError("control_scheme must be 'qe' or 'jl'")
         self.tuning_enabled = tuning_enabled
         self.config_path = config_path
+        self.record_path = record_path
+        self.record_buffer_size = record_buffer_size
+        self.record_frames = record_frames
         self.scenario = load_scenario(config_path)
         self._apply_control_scheme_rotation_mode()
-        self.simulation = SolarSystemSimulation(self.scenario)
-        self.result = self.simulation.reset()
+        self._rebuild_env()
+        self.recorder = None
+        if self.record_path is not None:
+            buffer = ReplayBuffer(
+                max_size=self.record_buffer_size,
+                state_dim=self.current_observation.shape[0],
+                action_dim=self.env.action_space.shape[0],
+            )
+            self.recorder = ExperienceRecorder(
+                buffer,
+                save_dir=self.record_path,
+                save_info=record_info,
+                save_frames=record_frames,
+                frame_stride=record_frame_stride,
+            )
+            self.recorder.reset(self.current_observation, self.current_info)
         self.tunable_params = self._build_tunable_params()
         self.selected_param = 0
         self.paused = False
@@ -190,9 +214,18 @@ class SandboxGame:
 
             requested_action = self._current_action()
             applied_action = np.zeros(4, dtype=np.float64)
+            record_payload = None
             if not self.paused and not (self.result.terminated or self.result.truncated):
-                self.result = self.simulation.step(requested_action)
+                next_observation, reward, terminated, truncated, info = self.env.step(requested_action)
+                self._sync_from_env()
                 applied_action = self.result.ship.last_action.copy()
+                if self.recorder is not None:
+                    info = dict(info)
+                    info["requested_action"] = requested_action.copy()
+                    info["applied_action"] = applied_action.copy()
+                    record_payload = (requested_action.copy(), next_observation, reward, terminated, truncated, info)
+                self.current_observation = next_observation
+                self.current_info = info
                 self._emit_thruster_particles(applied_action)
             self.last_requested_action = requested_action
             self.last_applied_action = applied_action
@@ -202,8 +235,14 @@ class SandboxGame:
                 self.message_timer = max(0.0, self.message_timer - dt)
 
             self._draw()
+            if record_payload is not None and self.recorder is not None:
+                frame = self.screen if self.record_frames else None
+                self.recorder.record_step(*record_payload, frame=frame)
             pygame.display.flip()
 
+        if self.recorder is not None and len(self.recorder.buffer) > 0:
+            paths = self.recorder.save()
+            print(f"recorded_experience: {paths['buffer']}")
         pygame.quit()
 
     def _handle_keydown(self, event: pygame.event.Event) -> bool:
@@ -632,8 +671,9 @@ class SandboxGame:
 
     def _reset_simulation(self, message: str) -> None:
         """Rebuild the simulation using the current in-memory scenario values."""
-        self.simulation = SolarSystemSimulation(self.scenario)
-        self.result = self.simulation.reset()
+        self._rebuild_env()
+        if self.recorder is not None:
+            self.recorder.reset(self.current_observation, self.current_info)
         self.last_requested_action = np.zeros(4, dtype=np.float64)
         self.last_applied_action = np.zeros(4, dtype=np.float64)
         self._notify(message)
@@ -641,8 +681,18 @@ class SandboxGame:
     def _rebuild_for_scenario(self, message: str) -> None:
         """Refresh editable bindings and restart after a parameter change."""
         self._apply_control_scheme_rotation_mode()
-        self.tunable_params = self._build_tunable_params()
         self._reset_simulation(message)
+        self.tunable_params = self._build_tunable_params()
+
+    def _rebuild_env(self) -> None:
+        self.env = AdvancedLunarLanderEnv(scenario=self.scenario)
+        self.scenario = self.env.scenario
+        self.current_observation, self.current_info = self.env.reset()
+        self._sync_from_env()
+
+    def _sync_from_env(self) -> None:
+        self.simulation = self.env.simulation
+        self.result = self.env.result
 
     def _apply_control_scheme_rotation_mode(self) -> None:
         """Keep the ship rotation mode aligned with the selected keyboard scheme."""
@@ -1460,6 +1510,11 @@ def run_game(
     height: int = 900,
     control_scheme: str = "qe",
     tuning_enabled: bool = False,
+    record_path: Path | None = None,
+    record_buffer_size: int = 100000,
+    record_info: bool = True,
+    record_frames: bool = False,
+    record_frame_stride: int = 1,
 ) -> None:
     """Convenience function used by the CLI to launch the pygame sandbox."""
     SandboxGame(
@@ -1468,4 +1523,9 @@ def run_game(
         height=height,
         control_scheme=control_scheme,
         tuning_enabled=tuning_enabled,
+        record_path=record_path,
+        record_buffer_size=record_buffer_size,
+        record_info=record_info,
+        record_frames=record_frames,
+        record_frame_stride=record_frame_stride,
     ).run()

@@ -32,12 +32,14 @@ def main() -> None:
     play_parser.add_argument("--width", type=int, default=1440)
     play_parser.add_argument("--height", type=int, default=900)
     play_parser.add_argument("--control-scheme", choices=("qe", "jl"), default="qe")
+    _add_recording_args(play_parser)
 
     tune_parser = subparsers.add_parser("tune", help="Launch the pygame sandbox with the tuning panel")
     tune_parser.add_argument("--config", type=Path, default=_default_config_path())
     tune_parser.add_argument("--width", type=int, default=1440)
     tune_parser.add_argument("--height", type=int, default=900)
     tune_parser.add_argument("--control-scheme", choices=("qe", "jl"), default="qe")
+    _add_recording_args(tune_parser)
 
     sim_parser = subparsers.add_parser("simulate", help="Run a headless deterministic rollout")
     sim_parser.add_argument("--config", type=Path, default=_default_config_path())
@@ -60,6 +62,11 @@ def main() -> None:
             height=args.height,
             control_scheme=args.control_scheme,
             tuning_enabled=False,
+            record_path=args.record_experience,
+            record_buffer_size=args.record_buffer_size,
+            record_info=not args.no_record_info,
+            record_frames=args.record_frames,
+            record_frame_stride=args.record_frame_stride,
         )
         return
 
@@ -72,6 +79,11 @@ def main() -> None:
             height=args.height,
             control_scheme=args.control_scheme,
             tuning_enabled=True,
+            record_path=args.record_experience,
+            record_buffer_size=args.record_buffer_size,
+            record_info=not args.no_record_info,
+            record_frames=args.record_frames,
+            record_frame_stride=args.record_frame_stride,
         )
         return
 
@@ -157,6 +169,14 @@ def _parse_action(text: str) -> np.ndarray:
     if len(values) != 4:
         raise ValueError("--action must provide four comma-separated values")
     return np.asarray(values, dtype=np.float64)
+
+
+def _add_recording_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--record-experience", type=Path, default=None)
+    parser.add_argument("--record-buffer-size", type=int, default=100000)
+    parser.add_argument("--no-record-info", action="store_true")
+    parser.add_argument("--record-frames", action="store_true")
+    parser.add_argument("--record-frame-stride", type=int, default=1)
 
 
 def _default_config_path() -> Path:
