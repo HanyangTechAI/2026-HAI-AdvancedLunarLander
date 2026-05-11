@@ -1,7 +1,9 @@
 from dataclasses import dataclass, asdict
 from pathlib import Path
+import csv
 import json
 import numpy as np
+import time
 
 
 @dataclass
@@ -27,7 +29,7 @@ class ExperienceRecorder:
         frame_stride=1,
     ):
         self.buffer = buffer
-        self.save_dir = Path(save_dir) if save_dir is not None else None
+        self.save_dir = _session_dir(save_dir) if save_dir is not None else None
         self.save_info = save_info
         self.save_frames = save_frames
         self.frame_stride = max(1, int(frame_stride))
@@ -106,6 +108,18 @@ class ExperienceRecorder:
                     handle.write(json.dumps(_to_jsonable(asdict(record)), ensure_ascii=False) + "\n")
             paths["infos"] = info_path
 
+            csv_path = output_dir / "infos.csv"
+            with csv_path.open("w", encoding="utf-8", newline="") as handle:
+                fieldnames = ["episode", "step", "reward", "terminated", "truncated", "done", "action", "info", "frame_path"]
+                writer = csv.DictWriter(handle, fieldnames=fieldnames)
+                writer.writeheader()
+                for record in self.records:
+                    row = _to_jsonable(asdict(record))
+                    row["action"] = json.dumps(row["action"], ensure_ascii=False)
+                    row["info"] = json.dumps(row["info"], ensure_ascii=False)
+                    writer.writerow(row)
+            paths["infos_csv"] = csv_path
+
         return paths
 
     def _save_frame(self, frame):
@@ -142,3 +156,14 @@ def _to_jsonable(value):
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     return str(value)
+
+
+def _session_dir(save_dir):
+    save_dir = Path(save_dir)
+    timestamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+    path = save_dir / timestamp
+    suffix = 1
+    while path.exists():
+        path = save_dir / f"{timestamp}_{suffix:02d}"
+        suffix += 1
+    return path
