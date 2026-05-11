@@ -21,17 +21,12 @@
 
 ### 학습 코드 실행
 ```bash
-uv run main.py
-```
-
-### 테스트 코드 실행
-```bash
-uv run test.py
+uv run sac-main.py
 ```
 
 현재 continuous lunar lander를 학습해 solve([200점 이상](https://gymnasium.farama.org/environments/box2d/lunar_lander/#rewards))한parameter를 같이 두었으니 확인해 볼 수 있다.
 
-![sample_gif](/imgs/lunarlander_sample.gif)
+![sample_gif](/docs/imgs/lunarlander_sample.gif)
 
 ## Review
 

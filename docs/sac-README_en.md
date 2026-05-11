@@ -21,17 +21,12 @@ It utilizes the standard Twin-Q model (using the minimum of two Q-values for the
 
 ### Execute Training Code
 ```bash
-uv run main.py
-```
-
-### Execute Test Code
-```bash
-uv run test.py
+uv run sac-main.py
 ```
 
 Parameters that have solved the continuous lunar lander ([200 points or more](https://gymnasium.farama.org/environments/box2d/lunar_lander/#rewards)) are included for verification.
 
-![sample_gif](/imgs/lunarlander_sample.gif)
+![sample_gif](/docs/imgs/lunarlander_sample.gif)
 
 ## Review
 
