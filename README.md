@@ -1,22 +1,47 @@
 ## Advanced Lunar Lander Agent using SAC
 
 ### SAC doc
-[🇰🇷 한국어](/docs/sac-README.md) | [🇺🇸 English](/docs/sac-README_en.md)
+[Korean](/docs/sac-README.md) | [English](/docs/sac-README_en.md)
 
 ### ENV doc
-[🇰🇷 한국어](/docs/env-README.md)
+[Korean](/docs/env-README.md)
 
-#### 플레이하고 기록 만들기 + 기록 재생해보기
+#### Manual play recording and replay
 
-outputs/manual_play 폴더에 리플레이 기록 저장하면서 플레이하는 명령어
-```bash
-uv run -m advanced_lunar_lander play \
-  --config configs/env/default_solar_system.toml \
-  --record-experience outputs/manual_play
+Create `.env` from `.env.example` and choose the replay prefix.
+A is mine. User other please.
+
+```env
+REPLAY_PREFIX=A
 ```
 
-리플레이를 재생해보는 명령어
+`REPLAY_PREFIX` must be one of `A`, `B`, `C`, `D`, `E` or `F`.
+
+Play while saving replay data under `outputs/manual_play`:
+
 ```bash
-uv run -m advanced_lunar_lander replay \
-  --replay outputs/manual_play/2026-05-11_18-03-02/replay_buffer.npz
+uv run -m advanced_lunar_lander play --config configs/env/default_solar_system_random.toml --record-experience outputs/manual_play
+```
+
+After the pygame window closes, stable episodes ask for an efficiency label. Enter `1`, `0`, or `-1`.
+
+Saved files are split by format:
+
+```text
+outputs/manual_play/
+  csv/A15133850_stable_1.csv
+  jsonl/A15133850_stable_1.jsonl
+  npz/A15133850_stable_1.npz
+```
+
+If the ending reason is not `stable`, efficiency is not requested and the filename only includes the ending reason:
+
+```text
+outputs/manual_play/npz/A15133850_hull-contact.npz
+```
+
+Replay a saved buffer:
+
+```bash
+uv run -m advanced_lunar_lander replay --replay outputs/manual_play/npz/A15133850_stable_1.npz
 ```

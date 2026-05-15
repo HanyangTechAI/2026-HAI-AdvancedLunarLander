@@ -89,27 +89,27 @@ class ExperienceRecorder:
         self.current_state = next_state_array
         self.step += 1
 
-    def save(self, save_dir=None, buffer_filename="replay_buffer.npz"):
-        output_dir = Path(save_dir) if save_dir is not None else self.save_dir
-        if output_dir is None and self.save_root is not None:
-            output_dir = _session_dir(self.save_root, self._end_label())
-            self.save_dir = output_dir
-        if output_dir is None:
+    def save(self, save_dir=None, efficiency=None):
+        output_root = Path(save_dir) if save_dir is not None else self.save_root
+        if output_root is None:
             raise ValueError("No save directory configured. Pass `save_dir` to save().")
 
-        output_dir.mkdir(parents=True, exist_ok=True)
+        label = self.end_label()
+        filename = _recording_stem(label, efficiency)
         paths = {}
 
-        paths["buffer"] = self.buffer.save(output_dir / buffer_filename)
+        paths["buffer"] = self.buffer.save(output_root / "npz" / f"{filename}.npz")
 
         if self.save_info:
-            info_path = output_dir / "infos.jsonl"
+            info_path = output_root / "jsonl" / f"{filename}.jsonl"
+            info_path.parent.mkdir(parents=True, exist_ok=True)
             with info_path.open("w", encoding="utf-8") as handle:
                 for record in self.records:
                     handle.write(json.dumps(_to_jsonable(asdict(record)), ensure_ascii=False) + "\n")
             paths["infos"] = info_path
 
-            csv_path = output_dir / "infos.csv"
+            csv_path = output_root / "csv" / f"{filename}.csv"
+            csv_path.parent.mkdir(parents=True, exist_ok=True)
             with csv_path.open("w", encoding="utf-8", newline="") as handle:
                 fieldnames = ["episode", "step", "reward", "terminated", "truncated", "done", "action", "info", "frame_path"]
                 writer = csv.DictWriter(handle, fieldnames=fieldnames)
@@ -149,7 +149,7 @@ class ExperienceRecorder:
         np.save(path, np.asarray(frame))
         return path
 
-    def _end_label(self):
+    def end_label(self):
         for record in reversed(self.records):
             info = record.info
 
@@ -228,3 +228,48 @@ def _safe_label(label):
         elif char.isspace():
             safe.append("_")
     return "".join(safe).strip("_")[:80] or "recording"
+
+
+def _recording_stem(label, efficiency=None):
+    prefix = _load_replay_prefix()
+    timestamp = time.strftime("%d%H%M%S")
+    safe_label = _safe_label(label).replace("_", "-")
+    parts = [f"{prefix}{timestamp}", safe_label]
+    if efficiency is not None:
+        parts.append(str(efficiency))
+    return "_".join(parts)
+
+
+def _load_replay_prefix():
+    env_path = _find_env_path()
+    if env_path is None:
+        raise ValueError("Missing .env file. Create .env with REPLAY_PREFIX=A, B, or C.")
+
+    values = {}
+    with env_path.open("r", encoding="utf-8") as handle:
+        for raw_line in handle:
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip().strip('"').strip("'")
+
+    prefix = values.get("REPLAY_PREFIX", "").upper()
+    if prefix not in {"A", "B", "C"}:
+        raise ValueError("REPLAY_PREFIX in .env must be one of A, B, or C.")
+    return prefix
+
+
+def _find_env_path():
+    candidates = []
+    for base in [Path.cwd(), Path(__file__).resolve().parents[3]]:
+        candidates.extend(parent / ".env" for parent in [base, *base.parents])
+
+    seen = set()
+    for path in candidates:
+        if path in seen:
+            continue
+        seen.add(path)
+        if path.exists():
+            return path
+    return None

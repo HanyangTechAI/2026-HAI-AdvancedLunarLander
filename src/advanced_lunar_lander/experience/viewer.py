@@ -154,14 +154,23 @@ class ReplayViewer:
         return x, y
 
     def _load_infos(self):
-        info_path = self.replay_path.parent / "infos.jsonl"
-        if not info_path.exists():
+        info_path = None
+        for candidate in self._info_path_candidates():
+            if candidate.exists():
+                info_path = candidate
+                break
+        if info_path is None:
             return []
         rows = []
         with info_path.open("r", encoding="utf-8") as handle:
             for line in handle:
                 rows.append(json.loads(line))
         return rows
+
+    def _info_path_candidates(self):
+        yield self.replay_path.parent / "infos.jsonl"
+        if self.replay_path.parent.name == "npz":
+            yield self.replay_path.parent.parent / "jsonl" / f"{self.replay_path.stem}.jsonl"
 
 
 def run_replay_viewer(replay_path, width=960, height=720, fps=30):

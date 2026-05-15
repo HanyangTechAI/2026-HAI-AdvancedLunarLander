@@ -242,10 +242,16 @@ class SandboxGame:
             if self.result.terminated or self.result.truncated:
                 running = False
 
-        if self.recorder is not None and len(self.recorder.buffer) > 0:
-            paths = self.recorder.save()
-            print(f"recorded_experience: {paths['buffer']}")
         pygame.quit()
+        if self.recorder is not None and len(self.recorder.buffer) > 0:
+            end_label = self.recorder.end_label()
+            efficiency = None
+            if end_label == "stable":
+                efficiency = self._prompt_efficiency()
+            else:
+                print("종료 원인이 stable이 아니므로 효율성을 입력받지 않습니다. 분발하세요.")
+            paths = self.recorder.save(efficiency=efficiency)
+            print(f"recorded_experience: {paths['buffer']}")
 
     def _handle_keydown(self, event: pygame.event.Event) -> bool:
         """Handle one-shot key events such as reset, camera changes, and tuning."""
@@ -995,6 +1001,15 @@ class SandboxGame:
     def _is_shift_held(self) -> bool:
         """Return whether either shift key is currently pressed."""
         return self._is_held(pygame.K_LSHIFT) or self._is_held(pygame.K_RSHIFT)
+
+    @staticmethod
+    def _prompt_efficiency() -> str:
+        valid_values = {"1", "0", "-1"}
+        while True:
+            value = input("이번 에피소드의 효율성은? : ").strip()
+            if value in valid_values:
+                return value
+            print("1, 0, -1 중 하나를 입력해주세요.")
 
     def _adjust_selected_param(self, direction: int, repeat_mode: bool = False) -> None:
         """Apply one parameter nudge and delay the simulation rebuild until key release."""
