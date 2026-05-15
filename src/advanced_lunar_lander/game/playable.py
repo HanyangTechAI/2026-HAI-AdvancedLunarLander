@@ -158,7 +158,7 @@ class SandboxGame:
         self.paused = False
         self.show_panel = tuning_enabled
         self.camera_mode = "ship"
-        self.zoom = 1
+        self.zoom = 1.5
         self.focus_zoom = 3.6
         self.message = self._control_message()
         self.message_timer = 6.0
@@ -337,10 +337,12 @@ class SandboxGame:
         self._draw_orbits(world_rect, camera_center, self.zoom)
         self._draw_bodies(world_rect, camera_center, self.zoom)
         self._draw_particles(world_rect, camera_center, self.zoom)
+        self._draw_prediction_guides(world_rect, camera_center, self.zoom)
         self._draw_ship(world_rect, camera_center, self.zoom, emphasize_marker=True)
         self._draw_ship_focus_inset(world_rect)
         self._draw_hud(world_rect)
         self._draw_debug_panel(world_rect)
+        self._draw_mission_minimap(world_rect)
 
         if self.show_panel:
             self._draw_panel(panel_rect)
@@ -570,6 +572,194 @@ class SandboxGame:
             pygame.draw.rect(self.screen, (96, 114, 154), key_rect, 1, border_radius=6)
             label_surface = self.small_font.render(label, True, text_color)
             self.screen.blit(label_surface, label_surface.get_rect(center=key_rect.center))
+
+    def _draw_mission_minimap(self, world_rect: pygame.Rect) -> None:
+        """Render a compact system view that always includes source and target orbits."""
+        source_config = self._planet_config(self.scenario.mission.source_planet)
+        target_config = self._planet_config(self.scenario.mission.target_planet)
+        if source_config is None or target_config is None:
+            return
+
+        map_size = min(260, max(210, int(world_rect.width * 0.22)))
+        focus_width = min(360, max(280, int(world_rect.width * 0.34)))
+        bottom_reserved = min(260, max(210, int(focus_width * 0.72))) + 36
+        top = world_rect.top + 190
+        available_height = world_rect.bottom - bottom_reserved - top
+        if available_height < 160:
+            return
+        map_size = min(map_size, available_height)
+        map_rect = pygame.Rect(world_rect.right - map_size - 18, top, map_size, map_size)
+        if map_rect.left < world_rect.left + 18:
+            return
+
+        pygame.draw.rect(self.screen, (10, 15, 26), map_rect, border_radius=12)
+        pygame.draw.rect(self.screen, (72, 90, 128), map_rect, 2, border_radius=12)
+        inner_rect = map_rect.inflate(-18, -18)
+
+        required_radius = max(source_config.orbit_radius, target_config.orbit_radius, 1.0)
+        sun_radius = self.scenario.sun.radius if self.scenario.sun is not None else 0.0
+        required_radius += max(source_config.radius, target_config.radius, sun_radius)
+        scale = min(inner_rect.width, inner_rect.height) * 0.48 / required_radius
+        center = np.array(inner_rect.center, dtype=np.float64)
+
+        previous_clip = self.screen.get_clip()
+        self.screen.set_clip(inner_rect)
+        pygame.draw.rect(self.screen, (7, 11, 20), inner_rect)
+
+        source_name = self.scenario.mission.source_planet
+        target_name = self.scenario.mission.target_planet
+        orbit_center = tuple(center.astype(int))
+        for planet in self.scenario.planets:
+            if planet.name not in {source_name, target_name}:
+                continue
+            radius = max(2, int(planet.orbit_radius * scale))
+            color = (92, 144, 219) if planet.name == source_name else (110, 211, 132)
+            pygame.draw.circle(self.screen, color, orbit_center, radius, 1)
+
+        if self.scenario.sun is not None:
+            pygame.draw.circle(self.screen, self.scenario.sun.color, orbit_center, max(3, int(sun_radius * scale)))
+
+        for body in self.result.bodies:
+            if body.kind != "planet":
+                continue
+            position = self._minimap_point(body.position, center, scale)
+            if not inner_rect.collidepoint(position):
+                continue
+            body_radius = max(3, int(body.config.radius * scale))
+            pygame.draw.circle(self.screen, body.config.color, position, body_radius)
+            if body.name == source_name:
+                pygame.draw.circle(self.screen, (160, 206, 255), position, body_radius + 4, 1)
+            elif body.name == target_name:
+                pygame.draw.circle(self.screen, (178, 255, 174), position, body_radius + 4, 2)
+
+        ship_position = self._minimap_point(self.result.ship.position, center, scale)
+        if inner_rect.collidepoint(ship_position):
+            curve_points = self._prediction_curve_points(
+                ship_position,
+                self.result.ship.velocity,
+                self.result.ship.acceleration,
+                scale,
+                inner_rect,
+                max_fraction=0.42,
+            )
+            guide_length = self._guide_endpoint_length(ship_position, curve_points)
+            self._draw_velocity_guide(inner_rect, ship_position, self.result.ship.velocity, guide_length, (96, 178, 255))
+            if len(curve_points) >= 2:
+                pygame.draw.lines(self.screen, (255, 184, 96), False, curve_points, 2)
+            pygame.draw.circle(self.screen, (242, 246, 255), ship_position, 4)
+            pygame.draw.circle(self.screen, (255, 188, 110), ship_position, 7, 1)
+
+        self.screen.set_clip(previous_clip)
+
+        label = self.small_font.render("MINIMAP", True, (236, 240, 248))
+        self.screen.blit(label, (map_rect.left + 12, map_rect.top + 8))
+        route = self.small_font.render(f"{source_name} -> {target_name}", True, (181, 191, 213))
+        self.screen.blit(route, (map_rect.left + 12, map_rect.top + 26))
+
+    def _draw_prediction_guides(self, world_rect: pygame.Rect, camera_center: np.ndarray, zoom: float) -> None:
+        """Draw velocity and acceleration-influenced prediction guides in the main view."""
+        origin = self._world_to_screen(self.result.ship.position, camera_center, world_rect, zoom)
+        if not world_rect.collidepoint(origin):
+            return
+
+        curve_points = self._prediction_curve_points(
+            origin,
+            self.result.ship.velocity,
+            self.result.ship.acceleration,
+            zoom,
+            world_rect,
+            max_fraction=0.38,
+        )
+        guide_length = self._guide_endpoint_length(origin, curve_points)
+
+        previous_clip = self.screen.get_clip()
+        self.screen.set_clip(world_rect)
+        self._draw_velocity_guide(world_rect, origin, self.result.ship.velocity, guide_length, (96, 178, 255))
+        if len(curve_points) >= 2:
+            pygame.draw.lines(self.screen, (255, 184, 96), False, curve_points, 2)
+        self.screen.set_clip(previous_clip)
+
+    def _prediction_curve_points(
+        self,
+        origin: tuple[int, int],
+        velocity: np.ndarray,
+        acceleration: np.ndarray,
+        scale: float,
+        clip_rect: pygame.Rect,
+        max_fraction: float,
+    ) -> list[tuple[int, int]]:
+        points = [origin]
+        max_length = min(clip_rect.width, clip_rect.height) * max_fraction
+        for time_value in np.linspace(0.25, 5.5, 24):
+            displacement = velocity * time_value + 0.5 * acceleration * time_value * time_value
+            screen_offset = np.array([displacement[0], -displacement[1]], dtype=np.float64) * scale
+            if float(np.linalg.norm(screen_offset)) > max_length:
+                break
+            point = (int(origin[0] + screen_offset[0]), int(origin[1] + screen_offset[1]))
+            if not clip_rect.collidepoint(point):
+                break
+            points.append(point)
+        return points
+
+    def _guide_endpoint_length(self, origin: tuple[int, int], points: list[tuple[int, int]]) -> float:
+        if len(points) < 2:
+            return 0.0
+        offset = np.array(points[-1], dtype=np.float64) - np.array(origin, dtype=np.float64)
+        return float(np.linalg.norm(offset))
+
+    def _draw_velocity_guide(
+        self,
+        clip_rect: pygame.Rect,
+        origin: tuple[int, int],
+        velocity: np.ndarray,
+        length: float,
+        color: tuple[int, int, int],
+    ) -> None:
+        if length < 1e-6:
+            return
+        direction = np.array([velocity[0], -velocity[1]], dtype=np.float64)
+        direction_length = float(np.linalg.norm(direction))
+        if direction_length < 1e-6:
+            return
+        direction /= direction_length
+        end = (int(origin[0] + direction[0] * length), int(origin[1] + direction[1] * length))
+        if not clip_rect.collidepoint(end):
+            end = self._clip_line_endpoint(origin, end, clip_rect)
+        pygame.draw.line(self.screen, color, origin, end, 2)
+
+    def _clip_line_endpoint(
+        self,
+        origin: tuple[int, int],
+        end: tuple[int, int],
+        clip_rect: pygame.Rect,
+    ) -> tuple[int, int]:
+        origin_vector = np.array(origin, dtype=np.float64)
+        delta = np.array(end, dtype=np.float64) - origin_vector
+        scale = 1.0
+        if abs(delta[0]) > 1e-6:
+            if end[0] < clip_rect.left:
+                scale = min(scale, (clip_rect.left - origin[0]) / delta[0])
+            elif end[0] >= clip_rect.right:
+                scale = min(scale, (clip_rect.right - 1 - origin[0]) / delta[0])
+        if abs(delta[1]) > 1e-6:
+            if end[1] < clip_rect.top:
+                scale = min(scale, (clip_rect.top - origin[1]) / delta[1])
+            elif end[1] >= clip_rect.bottom:
+                scale = min(scale, (clip_rect.bottom - 1 - origin[1]) / delta[1])
+        clipped = origin_vector + delta * max(0.0, min(1.0, scale))
+        return (int(clipped[0]), int(clipped[1]))
+
+    def _minimap_point(self, world_position: np.ndarray, center: np.ndarray, scale: float) -> tuple[int, int]:
+        return (
+            int(center[0] + world_position[0] * scale),
+            int(center[1] - world_position[1] * scale),
+        )
+
+    def _planet_config(self, name: str):
+        for planet in self.scenario.planets:
+            if planet.name == name:
+                return planet
+        return None
 
     def _draw_panel(self, rect: pygame.Rect) -> None:
         """Render the live parameter tuning panel."""
