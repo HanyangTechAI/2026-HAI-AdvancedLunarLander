@@ -4,6 +4,7 @@ import torch
 
 from .networks import PolicyNetwork, TwinQNetwork
 from .objectives import loss_log_alpha, loss_policy, loss_q
+from .env_refine import refine_state
 
 
 class Agent(L.LightningModule):
@@ -44,6 +45,7 @@ class Agent(L.LightningModule):
         self.test_mode = test_mode
 
     def _sample_action(self, s, deterministic=False):
+        s = refine_state(s)
         mu, log_std = self.policy_network(s)
         std = log_std.exp()
         normal_dist = torch.distributions.Normal(mu, std)
