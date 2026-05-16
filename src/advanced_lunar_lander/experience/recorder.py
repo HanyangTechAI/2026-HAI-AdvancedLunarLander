@@ -164,6 +164,9 @@ class ExperienceRecorder:
 
             text = f"{status} {reason}"
 
+            if "wrong" in text or "non-target" in text:
+                return "wrong_body"
+
             if "stable" in text or "landed" in text or "success" in text:
                 return "stable"
 

@@ -19,9 +19,7 @@ REPLAY_PREFIX=A
 `outputs/manual_play` 폴더에 리플레이 기록을 저장하면서 플레이하는 명령어:
 
 ```bash
-uv run -m advanced_lunar_lander play \
-  --config configs/env/default_solar_system_random.toml \
-  --record-experience outputs/manual_play
+uv run -m advanced_lunar_lander play --config configs/env/default_solar_system_random.toml --record-experience outputs/manual_play/random-data
 ```
 
 pygame 창이 닫힌 뒤, 종료 원인이 `stable`이면 터미널에서 이번 에피소드의 효율성을 입력받습니다.
@@ -47,6 +45,5 @@ outputs/manual_play/npz/A15133850_hull-contact.npz
 리플레이를 재생해보는 명령어:
 
 ```bash
-uv run -m advanced_lunar_lander replay \
-  --replay outputs/manual_play/npz/A15133850_stable_1.npz
+uv run -m advanced_lunar_lander replay --replay outputs/manual_play/npz/A15133850_stable_1.npz
 ```
