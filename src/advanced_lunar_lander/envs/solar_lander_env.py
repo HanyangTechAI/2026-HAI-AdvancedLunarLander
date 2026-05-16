@@ -20,6 +20,7 @@ import numpy as np
 from gymnasium import spaces
 
 from advanced_lunar_lander.config import load_scenario
+from advanced_lunar_lander.rewards import compute_lander_reward
 from advanced_lunar_lander.sim.models import BodyState, ScenarioConfig, StepResult
 from advanced_lunar_lander.sim.physics import SolarSystemSimulation, ship_hull_local_points
 
@@ -133,31 +134,22 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
     def _build_reward(self, result: StepResult, action: np.ndarray) -> float:
         """Compute a shaped reward that encourages progress and safe landing."""
         target_distance = self._target_surface_distance(result.bodies)
-        progress_reward = (self._last_target_distance - target_distance) * 0.025
+        reward = compute_lander_reward(
+            previous_target_distance=self._last_target_distance,
+            target_distance=target_distance,
+            action=action,
+            angular_velocity=result.ship.angular_velocity,
+            local_velocity_x=result.ship.local_velocity[0],
+            leg_contacts=result.ship.leg_contacts,
+            contact=result.contact,
+            success=result.success,
+            terminated=result.terminated,
+            truncated=result.truncated,
+            status=result.status,
+            target_planet=self.scenario.mission.target_planet,
+        )
         self._last_target_distance = target_distance
-
-        reward = progress_reward
-        reward -= 0.02
-        reward -= 0.004 * float(np.linalg.norm(action))
-        reward -= 0.0015 * abs(result.ship.angular_velocity)
-        reward -= 0.0008 * result.ship.local_velocity[0] * result.ship.local_velocity[0]
-
-        if result.contact is not None and result.contact.body_name == self.scenario.mission.target_planet:
-            reward += 0.25 * float(result.ship.leg_contacts.sum())
-            if result.contact.safe_speed and result.contact.safe_spin and not result.contact.hull_contact:
-                reward += 0.2
-
-        if result.success:
-            reward += 350.0
-        elif result.terminated:
-            if result.status == "landed_wrong_body":
-                reward -= 60.0
-            else:
-                reward -= 140.0
-        elif result.truncated:
-            reward -= 20.0
-
-        return float(reward)
+        return reward
 
     def _build_observation(self, result: StepResult) -> np.ndarray:
         """Flatten ship and celestial-body state into a single observation vector."""
