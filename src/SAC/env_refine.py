@@ -1,6 +1,5 @@
-import numpy as np
 import torch
 
 
-def refine_state(state):
+def refine_state(state: torch.Tensor) -> torch.Tensor:
     return state
