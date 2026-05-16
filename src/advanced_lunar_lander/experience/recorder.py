@@ -1,5 +1,6 @@
 from dataclasses import dataclass, asdict
 from pathlib import Path
+from collections import Counter
 import csv
 import json
 import numpy as np
@@ -121,6 +122,8 @@ class ExperienceRecorder:
                     writer.writerow(row)
             paths["infos_csv"] = csv_path
 
+        paths["summary"] = _update_recording_summary(output_root)
+
         return paths
 
     def _save_frame(self, frame):
@@ -241,6 +244,43 @@ def _recording_stem(label, efficiency=None):
     if efficiency is not None:
         parts.append(str(efficiency))
     return "_".join(parts)
+
+
+def _update_recording_summary(save_dir):
+    save_dir = Path(save_dir)
+    label_counts = Counter()
+    stable_efficiency_counts = Counter({"1": 0, "0": 0, "-1": 0})
+
+    npz_dir = save_dir / "npz"
+    npz_paths = sorted(npz_dir.glob("*.npz")) if npz_dir.exists() else []
+    for path in npz_paths:
+        label, efficiency = _recording_metadata_from_name(path.stem)
+        label_counts[label] += 1
+        if label == "stable" and efficiency in stable_efficiency_counts:
+            stable_efficiency_counts[efficiency] += 1
+
+    summary = {
+        "total_count": len(npz_paths),
+        "label_counts": dict(sorted(label_counts.items())),
+        "stable_efficiency_counts": {key: stable_efficiency_counts[key] for key in ("1", "0", "-1")},
+        "updated_at": time.strftime("%Y-%m-%d_%H-%M-%S"),
+    }
+
+    summary_path = save_dir / "recording_summary.json"
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    with summary_path.open("w", encoding="utf-8") as handle:
+        json.dump(summary, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return summary_path
+
+
+def _recording_metadata_from_name(stem):
+    parts = stem.split("_")
+    efficiency = parts[-1] if parts and parts[-1] in {"1", "0", "-1"} else None
+    label_end = -1 if efficiency is not None else len(parts)
+    label_parts = parts[1:label_end]
+    label = "_".join(label_parts).replace("-", "_") or "unknown"
+    return label, efficiency
 
 
 def _load_replay_prefix():
