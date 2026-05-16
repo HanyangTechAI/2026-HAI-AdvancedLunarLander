@@ -286,7 +286,7 @@ def _recording_metadata_from_name(stem):
 def _load_replay_prefix():
     env_path = _find_env_path()
     if env_path is None:
-        raise ValueError("Missing .env file. Create .env with REPLAY_PREFIX=A, B, or C.")
+        raise ValueError("Missing .env file. Create .env with REPLAY_PREFIX=A.")
 
     values = {}
     with env_path.open("r", encoding="utf-8") as handle:
@@ -298,8 +298,8 @@ def _load_replay_prefix():
             values[key.strip()] = value.strip().strip('"').strip("'")
 
     prefix = values.get("REPLAY_PREFIX", "").upper()
-    if prefix not in {"A", "B", "C"}:
-        raise ValueError("REPLAY_PREFIX in .env must be one of A, B, or C.")
+    if len(prefix) != 1 or not ("A" <= prefix <= "Z"):
+        raise ValueError("REPLAY_PREFIX in .env must be one uppercase letter from A to Z.")
     return prefix
 
 
