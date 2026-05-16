@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+
+def compute_lander_reward(
+    *,
+    previous_target_distance: float,
+    target_distance: float,
+    action: Any,
+    angular_velocity: float,
+    local_velocity_x: float,
+    leg_contacts: Any,
+    contact: Any,
+    success: bool,
+    terminated: bool,
+    truncated: bool,
+    status: str,
+    target_planet: str,
+) -> float:
+    action_array = np.asarray(action, dtype=np.float64)
+    leg_contact_array = np.asarray(leg_contacts, dtype=np.float64)
+    progress_reward = (float(previous_target_distance) - float(target_distance)) * 0.025
+
+    reward = progress_reward
+    reward -= 0.02
+    reward -= 0.004 * float(np.linalg.norm(action_array))
+    reward -= 0.0015 * abs(float(angular_velocity))
+    reward -= 0.0008 * float(local_velocity_x) * float(local_velocity_x)
+
+    if contact is not None and _field(contact, "body_name") == target_planet:
+        reward += 0.25 * float(leg_contact_array.sum())
+        if _field(contact, "safe_speed") and _field(contact, "safe_spin") and not _field(contact, "hull_contact"):
+            reward += 0.2
+
+    if success:
+        reward += 350.0
+    elif terminated:
+        if status == "landed_wrong_body":
+            reward -= 60.0
+        else:
+            reward -= 140.0
+    elif truncated:
+        reward -= 20.0
+
+    return float(reward)
+
+
+def _field(value: Any, name: str, default: Any = None) -> Any:
+    if isinstance(value, dict):
+        return value.get(name, default)
+    return getattr(value, name, default)
