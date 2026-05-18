@@ -1,5 +1,6 @@
 from dataclasses import dataclass, asdict
 from pathlib import Path
+from collections import Counter
 import csv
 import json
 import numpy as np
@@ -89,27 +90,27 @@ class ExperienceRecorder:
         self.current_state = next_state_array
         self.step += 1
 
-    def save(self, save_dir=None, buffer_filename="replay_buffer.npz"):
-        output_dir = Path(save_dir) if save_dir is not None else self.save_dir
-        if output_dir is None and self.save_root is not None:
-            output_dir = _session_dir(self.save_root, self._end_label())
-            self.save_dir = output_dir
-        if output_dir is None:
+    def save(self, save_dir=None, efficiency=None):
+        output_root = Path(save_dir) if save_dir is not None else self.save_root
+        if output_root is None:
             raise ValueError("No save directory configured. Pass `save_dir` to save().")
 
-        output_dir.mkdir(parents=True, exist_ok=True)
+        label = self.end_label()
+        filename = _recording_stem(label, efficiency)
         paths = {}
 
-        paths["buffer"] = self.buffer.save(output_dir / buffer_filename)
+        paths["buffer"] = self.buffer.save(output_root / "npz" / f"{filename}.npz")
 
         if self.save_info:
-            info_path = output_dir / "infos.jsonl"
+            info_path = output_root / "jsonl" / f"{filename}.jsonl"
+            info_path.parent.mkdir(parents=True, exist_ok=True)
             with info_path.open("w", encoding="utf-8") as handle:
                 for record in self.records:
                     handle.write(json.dumps(_to_jsonable(asdict(record)), ensure_ascii=False) + "\n")
             paths["infos"] = info_path
 
-            csv_path = output_dir / "infos.csv"
+            csv_path = output_root / "csv" / f"{filename}.csv"
+            csv_path.parent.mkdir(parents=True, exist_ok=True)
             with csv_path.open("w", encoding="utf-8", newline="") as handle:
                 fieldnames = ["episode", "step", "reward", "terminated", "truncated", "done", "action", "info", "frame_path"]
                 writer = csv.DictWriter(handle, fieldnames=fieldnames)
@@ -120,6 +121,8 @@ class ExperienceRecorder:
                     row["info"] = json.dumps(row["info"], ensure_ascii=False)
                     writer.writerow(row)
             paths["infos_csv"] = csv_path
+
+        paths["summary"] = _update_recording_summary(output_root)
 
         return paths
 
@@ -149,7 +152,7 @@ class ExperienceRecorder:
         np.save(path, np.asarray(frame))
         return path
 
-    def _end_label(self):
+    def end_label(self):
         for record in reversed(self.records):
             info = record.info
 
@@ -163,6 +166,9 @@ class ExperienceRecorder:
             reason = str(info.get("reason", "") or "").lower()
 
             text = f"{status} {reason}"
+
+            if "wrong" in text or "non-target" in text:
+                return "wrong_body"
 
             if "stable" in text or "landed" in text or "success" in text:
                 return "stable"
@@ -228,3 +234,85 @@ def _safe_label(label):
         elif char.isspace():
             safe.append("_")
     return "".join(safe).strip("_")[:80] or "recording"
+
+
+def _recording_stem(label, efficiency=None):
+    prefix = _load_replay_prefix()
+    timestamp = time.strftime("%d%H%M%S")
+    safe_label = _safe_label(label).replace("_", "-")
+    parts = [f"{prefix}{timestamp}", safe_label]
+    if efficiency is not None:
+        parts.append(str(efficiency))
+    return "_".join(parts)
+
+
+def _update_recording_summary(save_dir):
+    save_dir = Path(save_dir)
+    label_counts = Counter()
+    stable_efficiency_counts = Counter({"1": 0, "0": 0, "-1": 0})
+
+    npz_dir = save_dir / "npz"
+    npz_paths = sorted(npz_dir.glob("*.npz")) if npz_dir.exists() else []
+    for path in npz_paths:
+        label, efficiency = _recording_metadata_from_name(path.stem)
+        label_counts[label] += 1
+        if label == "stable" and efficiency in stable_efficiency_counts:
+            stable_efficiency_counts[efficiency] += 1
+
+    summary = {
+        "total_count": len(npz_paths),
+        "label_counts": dict(sorted(label_counts.items())),
+        "stable_efficiency_counts": {key: stable_efficiency_counts[key] for key in ("1", "0", "-1")},
+        "updated_at": time.strftime("%Y-%m-%d_%H-%M-%S"),
+    }
+
+    summary_path = save_dir / "recording_summary.json"
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    with summary_path.open("w", encoding="utf-8") as handle:
+        json.dump(summary, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return summary_path
+
+
+def _recording_metadata_from_name(stem):
+    parts = stem.split("_")
+    efficiency = parts[-1] if parts and parts[-1] in {"1", "0", "-1"} else None
+    label_end = -1 if efficiency is not None else len(parts)
+    label_parts = parts[1:label_end]
+    label = "_".join(label_parts).replace("-", "_") or "unknown"
+    return label, efficiency
+
+
+def _load_replay_prefix():
+    env_path = _find_env_path()
+    if env_path is None:
+        raise ValueError("Missing .env file. Create .env with REPLAY_PREFIX=A.")
+
+    values = {}
+    with env_path.open("r", encoding="utf-8") as handle:
+        for raw_line in handle:
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip().strip('"').strip("'")
+
+    prefix = values.get("REPLAY_PREFIX", "").upper()
+    if len(prefix) != 1 or not ("A" <= prefix <= "Z"):
+        raise ValueError("REPLAY_PREFIX in .env must be one uppercase letter from A to Z.")
+    return prefix
+
+
+def _find_env_path():
+    candidates = []
+    for base in [Path.cwd(), Path(__file__).resolve().parents[3]]:
+        candidates.extend(parent / ".env" for parent in [base, *base.parents])
+
+    seen = set()
+    for path in candidates:
+        if path in seen:
+            continue
+        seen.add(path)
+        if path.exists():
+            return path
+    return None
