@@ -15,7 +15,7 @@ paths:
 
   # file
   agent_checkpoint: null
-  buffer_load: "train/A16222225_stable_1.npz"
+  buffer_load: "train/total_replay_buffer.npz"
 
 test:
   render_mode: human
