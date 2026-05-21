@@ -6,6 +6,11 @@ import importlib
 import time
 from pathlib import Path
 
+import numpy as np
+import torch
+
+from .env_refine import refine_state
+
 
 class Dataset(IterableDataset):
     def __init__(self, buffer, batch_size):
@@ -43,16 +48,23 @@ class DataModule(L.LightningDataModule):
                 Path(cfg.paths.video_save) / f"video_{time.strftime('%Y-%m-%d_%H-%M-%S')}",
                 episode_trigger=lambda x: x % cfg.runner.video_save_episode == 0,
             )
-            
+
         self.save_buffer = cfg.paths.buffer_save
         self.save_buffer_interval = cfg.runner.buffer_save_interval
+
+    def _refine_state(self, state: np.ndarray) -> np.ndarray:
+        return refine_state(torch.from_numpy(state).float()).cpu().numpy()
 
     def setup(self, stage=None):
         for _ in range(self.warmup_steps):
             action = self.env.action_space.sample()
             next_state, reward, terminated, truncated, _ = self.env.step(action)
             self.buffer.add(
-                self.state, action, reward, next_state, terminated or truncated
+                self._refine_state(self.state),
+                action,
+                reward,
+                self._refine_state(next_state),
+                terminated or truncated,
             )
             self.state = next_state
             if terminated or truncated:
@@ -65,7 +77,13 @@ class DataModule(L.LightningDataModule):
         action = agent(self.state)
         next_state, reward, terminated, truncated, _ = self.env.step(action)
 
-        self.buffer.add(self.state, action, reward, next_state, terminated or truncated)
+        self.buffer.add(
+            self._refine_state(self.state),
+            action,
+            reward,
+            self._refine_state(next_state),
+            terminated or truncated,
+        )
         self.state = next_state
         
         if self.save_buffer and (self.step_count % self.save_buffer_interval == 0):

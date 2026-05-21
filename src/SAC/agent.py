@@ -45,7 +45,6 @@ class Agent(L.LightningModule):
         self.test_mode = test_mode
 
     def _sample_action(self, s, deterministic=False):
-        s = refine_state(s)
         mu, log_std = self.policy_network(s)
         std = log_std.exp()
         normal_dist = torch.distributions.Normal(mu, std)
@@ -115,6 +114,7 @@ class Agent(L.LightningModule):
 
     def forward(self, state):
         state = self._np_to_tensor(state)
+        state = refine_state(state)
 
         with torch.no_grad():
             action, _ = self._sample_action(state, deterministic=self.test_mode)
