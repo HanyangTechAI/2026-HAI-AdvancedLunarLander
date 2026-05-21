@@ -1,5 +1,6 @@
 import torch
 import torch.nn.functional as F
+from .env_refine import refine_state
 
 
 def loss_q(agent, buffer_samples):
@@ -12,6 +13,7 @@ def loss_q(agent, buffer_samples):
     s, a, r, s_next, done = buffer_samples
     with torch.no_grad():
         a_next, log_prob_next = agent._sample_action(s_next)
+        s_next = refine_state(s_next)
         q1_next, q2_next = target_q_network(s_next, a_next)
         q_next = torch.min(q1_next, q2_next)
 
@@ -19,6 +21,7 @@ def loss_q(agent, buffer_samples):
             q_next - log_alpha.exp().detach() * log_prob_next
         )
 
+    s = refine_state(s)
     q1, q2 = q_network(s, a)
 
     loss_q1 = F.mse_loss(q1, target_q.detach().view_as(q1))
@@ -31,6 +34,7 @@ def loss_policy(agent, buffer_samples):
     q_network, log_alpha = agent.q_network, agent.log_alpha
     s, a, r, s_next, done = buffer_samples
     a, log_prob = agent._sample_action(s)
+    s = refine_state(s)
     q1, q2 = q_network(s, a)
     q = torch.min(q1, q2)
 

@@ -5,7 +5,7 @@ from SAC import train, test
 
 
 CONFIG_PATH = "configs/sac"
-CONFIG_NAME = "config"
+CONFIG_NAME = "advanced_lunar_lander.yaml"
 
 
 @hydra.main(config_path=CONFIG_PATH, config_name=CONFIG_NAME, version_base="1.3")

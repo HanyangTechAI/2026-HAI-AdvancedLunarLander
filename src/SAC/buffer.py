@@ -10,11 +10,11 @@ class ReplayBuffer:
         self.ptr = 0
         self.size = 0
 
-        self.states = np.empty((self.max_size, cfg.agent.state_dim), dtype=np.float32)
+        self.states = np.empty((self.max_size, cfg.buffer.original_state_dim), dtype=np.float32)
         self.actions = np.empty((self.max_size, cfg.agent.action_dim), dtype=np.float32)
         self.rewards = np.empty((self.max_size, 1), dtype=np.float32)
         self.next_states = np.empty(
-            (self.max_size, cfg.agent.state_dim), dtype=np.float32
+            (self.max_size, cfg.buffer.original_state_dim), dtype=np.float32
         )
         self.dones = np.empty((self.max_size, 1), dtype=np.float32)
 
