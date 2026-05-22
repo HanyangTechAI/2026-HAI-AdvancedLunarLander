@@ -4,18 +4,18 @@ mode:
 env:
   env_id: "AdvancedLunarLander-v0"
   env_module: "advanced_lunar_lander"
-  render_mode: null
+  render_mode: "rgb_array"
 
 paths:
   output_dir: "outputs"
 
   # dir
   buffer_save: "outputs"
-  video_save: null
+  video_save: "outputs"
 
   # file
   agent_checkpoint: null
-  buffer_load: null
+  buffer_load: "train/total_replay_buffer.npz"
 
 test:
   render_mode: human
@@ -29,13 +29,13 @@ wandb:
 lightning:
   accelerator: "auto"
   devices: 1
-  max_steps: 30000
+  max_steps: 300000
   val_check_interval: 0
   log_every_n_steps: 1
 
 checkpoint:
   enable: true
-  every_n_train_steps: 1000
+  every_n_train_steps: 10000
 
 agent:
   state_dim: 9
@@ -64,5 +64,4 @@ runner:
   warmup_steps: 10000
 
   video_save_episode: 10
-  video_save_interval: 10
   buffer_save_interval: 10000
