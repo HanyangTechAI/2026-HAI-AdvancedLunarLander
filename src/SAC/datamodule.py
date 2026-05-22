@@ -5,6 +5,7 @@ from torch.utils.data import DataLoader, IterableDataset
 import importlib
 import time
 from pathlib import Path
+import wandb
 
 
 class Dataset(IterableDataset):
@@ -36,11 +37,20 @@ class DataModule(L.LightningDataModule):
         self.warmup_steps = cfg.runner.warmup_steps
         self.state, _ = self.env.reset()
         self.step_count = 0
+        self.episode_count = 0
+        self.logged_videos = set()
+        self.video_dir = None
 
         if cfg.paths.video_save:
+            self.video_dir = (
+                Path(cfg.paths.video_save)
+                / f"video_{time.strftime('%Y-%m-%d_%H-%M-%S')}"
+            )
+            self.video_dir.mkdir(parents=True, exist_ok=True)
+
             self.env = RecordVideo(
                 self.env,
-                Path(cfg.paths.video_save) / f"video_{time.strftime('%Y-%m-%d_%H-%M-%S')}",
+                video_folder=str(self.video_dir),
                 episode_trigger=lambda x: x % cfg.runner.video_save_episode == 0,
             )
             
@@ -57,6 +67,28 @@ class DataModule(L.LightningDataModule):
             self.state = next_state
             if terminated or truncated:
                 self.state, _ = self.env.reset()
+                self.episode_count += 1
+                self.log_latest_video_to_wandb()
+    
+    def log_latest_video_to_wandb(self):
+        if self.video_dir is None:
+            return
+
+        video_files = sorted(self.video_dir.glob("*.mp4"))
+
+        for video_path in video_files:
+            if video_path in self.logged_videos:
+                continue
+
+            if video_path.exists() and video_path.stat().st_size > 0:
+                wandb.log(
+                    {
+                        "train/video": wandb.Video(str(video_path), format="mp4"),
+                        "episode": self.episode_count,
+                        "step": self.step_count,
+                    }
+                )
+                self.logged_videos.add(video_path)
 
     def train_dataloader(self):
         return DataLoader(Dataset(self.buffer, self.batch_size), batch_size=None)
