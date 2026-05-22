@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 import wandb
 
-
 class Dataset(IterableDataset):
     def __init__(self, buffer, batch_size):
         self.buffer = buffer
@@ -28,14 +27,15 @@ class DataModule(L.LightningDataModule):
         if cfg.env.env_module:
             importlib.import_module(cfg.env.env_module)
 
-        if cfg.env.render_mode is None:
-            self.env = gym.make(cfg.env.env_id)
-        else:
-            self.env = gym.make(cfg.env.env_id, render_mode=cfg.env.render_mode)
+        env_kwargs = {}
+        if cfg.env.get("scenario_path"):
+            env_kwargs["scenario_path"] = cfg.env.scenario_path
+        if cfg.env.render_mode is not None:
+            env_kwargs["render_mode"] = cfg.env.render_mode
+        self.env = gym.make(cfg.env.env_id, **env_kwargs)
         self.buffer = buffer
         self.batch_size = cfg.runner.batch_size
         self.warmup_steps = cfg.runner.warmup_steps
-        self.state, _ = self.env.reset()
         self.step_count = 0
         self.episode_count = 0
         self.logged_videos = set()
@@ -53,6 +53,8 @@ class DataModule(L.LightningDataModule):
                 video_folder=str(self.video_dir),
                 episode_trigger=lambda x: x % cfg.runner.video_save_episode == 0,
             )
+
+        self.state, _ = self.env.reset()
             
         self.save_buffer = cfg.paths.buffer_save
         self.save_buffer_interval = cfg.runner.buffer_save_interval
@@ -66,29 +68,7 @@ class DataModule(L.LightningDataModule):
             )
             self.state = next_state
             if terminated or truncated:
-                self.state, _ = self.env.reset()
-                self.episode_count += 1
-                self.log_latest_video_to_wandb()
-    
-    def log_latest_video_to_wandb(self):
-        if self.video_dir is None:
-            return
-
-        video_files = sorted(self.video_dir.glob("*.mp4"))
-
-        for video_path in video_files:
-            if video_path in self.logged_videos:
-                continue
-
-            if video_path.exists() and video_path.stat().st_size > 0:
-                wandb.log(
-                    {
-                        "train/video": wandb.Video(str(video_path), format="mp4"),
-                        "episode": self.episode_count,
-                        "step": self.step_count,
-                    }
-                )
-                self.logged_videos.add(video_path)
+                self.finish_episode()
 
     def train_dataloader(self):
         return DataLoader(Dataset(self.buffer, self.batch_size), batch_size=None)
@@ -105,5 +85,34 @@ class DataModule(L.LightningDataModule):
         self.step_count += 1
 
         if terminated or truncated:
-            self.state, _ = self.env.reset()
+            self.finish_episode()
         return reward
+    def finish_episode(self):
+        self.log_latest_video_to_wandb()
+
+        self.episode_count += 1
+        self.state, _ = self.env.reset()
+
+    def log_latest_video_to_wandb(self):
+        if self.video_dir is None:
+            return
+
+        if wandb.run is None:
+            return
+
+        video_files = sorted(self.video_dir.glob("*.mp4"))
+
+        for video_path in video_files:
+            if video_path in self.logged_videos:
+                continue
+
+            if video_path.exists() and video_path.stat().st_size > 0:
+                print(f"[wandb video upload] {video_path}")
+
+                wandb.log({
+                    "train/video": wandb.Video(str(video_path), format="mp4"),
+                    "episode": self.episode_count,
+                    "step": self.step_count,
+                })
+
+                self.logged_videos.add(video_path)
