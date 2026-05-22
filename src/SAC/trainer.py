@@ -68,6 +68,8 @@ def train(cfg):
 def _refresh_buffer_rewards_if_needed(cfg):
     if not cfg.paths.buffer_load:
         return
+    if not cfg.buffer.get("refresh_rewards_on_train", True):
+        return
 
     buffer_path = Path(cfg.paths.buffer_load)
     summary_path = buffer_path.with_suffix(buffer_path.suffix + ".summary.json")
@@ -87,14 +89,8 @@ def _refresh_buffer_rewards_if_needed(cfg):
     if not sources:
         raise RuntimeError(f"Cannot refresh rewards for {buffer_path}: summary has no source list.")
 
-    source_zip_text = summary.get("source_zip_path") or summary.get("source_zip_filename")
-    if not source_zip_text:
-        source_zip_text = "Human_Play_Data.zip"
-
-    source_zip = Path(source_zip_text)
-    if not source_zip.exists() and summary.get("source_zip_filename"):
-        source_zip = Path(summary["source_zip_filename"])
-    if not source_zip.exists():
+    source_zip = _resolve_source_zip(summary)
+    if source_zip is None:
         raise RuntimeError(
             f"Cannot refresh rewards for {buffer_path}: source zip is unavailable. "
             "Rebuild the replay buffer with scripts/merge_npz/app.py."
@@ -111,3 +107,28 @@ def _refresh_buffer_rewards_if_needed(cfg):
         True,
         Path(summary.get("reward_config_path") or DEFAULT_REWARD_CONFIG),
     )
+
+
+def _resolve_source_zip(summary):
+    candidates = []
+    for text in (
+        summary.get("source_zip_path"),
+        summary.get("source_zip_filename"),
+        "Human_Play_Data.zip",
+    ):
+        if text:
+            candidates.append(Path(text).expanduser())
+
+    for pattern in ("Human_Play_Data*.zip", "*Human*Play*Data*.zip"):
+        candidates.extend(sorted(Path.cwd().glob(pattern)))
+
+    seen = set()
+    for candidate in candidates:
+        key = str(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        if candidate.exists():
+            return candidate
+
+    return None
