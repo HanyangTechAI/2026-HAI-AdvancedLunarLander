@@ -40,6 +40,7 @@ class DataModule(L.LightningDataModule):
         self.episode_count = 0
         self.logged_videos = set()
         self.video_dir = None
+        self.video_table = None
 
         if cfg.paths.video_save:
             self.video_dir = (
@@ -100,6 +101,11 @@ class DataModule(L.LightningDataModule):
         if wandb.run is None:
             return
 
+        if self.video_table is None:
+            self.video_table = wandb.Table(
+                columns=["episode", "step", "video_path", "video"]
+            )
+
         video_files = sorted(self.video_dir.glob("*.mp4"))
 
         for video_path in video_files:
@@ -109,10 +115,15 @@ class DataModule(L.LightningDataModule):
             if video_path.exists() and video_path.stat().st_size > 0:
                 print(f"[wandb video upload] {video_path}")
 
+                self.video_table.add_data(
+                    self.episode_count,
+                    self.step_count,
+                    str(video_path),
+                    wandb.Video(str(video_path), format="mp4"),
+                )
+
                 wandb.log({
-                    "train/video": wandb.Video(str(video_path), format="mp4"),
-                    "episode": self.episode_count,
-                    "step": self.step_count,
+                    "train/video_table": self.video_table
                 })
 
                 self.logged_videos.add(video_path)
