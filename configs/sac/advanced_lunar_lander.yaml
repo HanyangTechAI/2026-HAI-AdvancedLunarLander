@@ -15,7 +15,7 @@ paths:
 
   # file
   agent_checkpoint: null
-  buffer_load: "train/total_replay_buffer.npz"
+  buffer_load: "train/total_replay_buffer1.npz"
 
 test:
   render_mode: human
@@ -61,7 +61,7 @@ buffer:
 runner:
   batch_size: 256
   seed: null
-  warmup_steps: 10000
+  warmup_steps: 0
 
   video_save_episode: 10
   buffer_save_interval: 10000
