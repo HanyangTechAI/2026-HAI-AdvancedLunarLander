@@ -259,12 +259,29 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
         return self.simulation.surface_distance_to(target)
 
     def _render_camera(self) -> tuple[np.ndarray, float]:
-        positions = [body.position for body in self.result.bodies] + [self.result.ship.position]
-        points = np.asarray(positions, dtype=np.float64)
-        center = points.mean(axis=0)
-        span = np.ptp(points, axis=0)
-        span = max(float(span[0]), float(span[1]), self.scenario.ship.radius * 12.0, 1.0)
-        zoom = min(self.render_width, self.render_height) * 0.72 / span
+        mission_bodies = [
+            body
+            for body in self.result.bodies
+            if body.name in {self.scenario.mission.source_planet, self.scenario.mission.target_planet}
+        ]
+        if not mission_bodies:
+            mission_bodies = self.result.bodies
+
+        min_point = np.array(self.result.ship.position, dtype=np.float64)
+        max_point = np.array(self.result.ship.position, dtype=np.float64)
+        for body in mission_bodies:
+            min_point = np.minimum(min_point, body.position - body.config.radius)
+            max_point = np.maximum(max_point, body.position + body.config.radius)
+
+        ship_radius = self.scenario.ship.radius * 4.0
+        min_point = np.minimum(min_point, self.result.ship.position - ship_radius)
+        max_point = np.maximum(max_point, self.result.ship.position + ship_radius)
+
+        center = (min_point + max_point) * 0.5
+        span = np.maximum(max_point - min_point, 1.0) * 1.28
+        zoom_x = self.render_width * 0.88 / span[0]
+        zoom_y = self.render_height * 0.82 / span[1]
+        zoom = max(min(zoom_x, zoom_y), 1e-6)
         return center, zoom
 
     def _render_world_to_screen(self, world_position: np.ndarray, camera_center: np.ndarray, zoom: float) -> tuple[int, int]:

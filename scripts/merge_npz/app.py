@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -99,6 +100,11 @@ def load_target_planet(config_path: Path) -> str:
     with config_path.open("rb") as handle:
         raw = tomllib.load(handle)
     return str(raw["mission"]["target_planet"])
+
+
+def current_reward_fingerprint() -> str:
+    reward_path = ROOT / "src" / "advanced_lunar_lander" / "rewards.py"
+    return hashlib.sha256(reward_path.read_bytes()).hexdigest()
 
 
 def index_zip(zip_path: Path) -> tuple[list[ReplayRecord], dict[str, Any]]:
@@ -382,8 +388,11 @@ def merge_records(
         "ptr": total_samples,
         "recompute_rewards": recompute_rewards,
         "reward_config_path": str(reward_config_path),
+        "reward_fingerprint": current_reward_fingerprint() if recompute_rewards else None,
         "target_planet": target_planet,
         "recomputed_file_count": recomputed_files,
+        "source_zip_path": str(session.zip_path),
+        "source_zip_filename": session.filename,
         "state_dim": int(final["state_dim"]),
         "action_dim": int(final["action_dim"]),
         "people": dict(Counter(record.person for record in source_records)),
