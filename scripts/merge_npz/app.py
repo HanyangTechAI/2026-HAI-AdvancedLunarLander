@@ -7,7 +7,9 @@ import argparse
 import io
 import json
 import os
+import sys
 import tempfile
+import tomllib
 import uuid
 import webbrowser
 import zipfile
@@ -21,8 +23,18 @@ from typing import Any
 import numpy as np
 
 
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from advanced_lunar_lander.rewards import compute_lander_reward
+
+
 REQUIRED_KEYS = ("states", "actions", "rewards", "next_states", "dones")
 DEFAULT_OUTPUT = "train/total_replay_buffer.npz"
+DEFAULT_REWARD_CONFIG = ROOT / "configs" / "env" / "default_solar_system_random.toml"
+LOCAL_VELOCITY_X_INDEX = 15
 
 
 @dataclass
@@ -75,6 +87,18 @@ def person_from_zip_path(path: str) -> str:
     if len(parts) >= 2:
         return parts[-3] if parts[-2] == "npz" else parts[0]
     return "unknown"
+
+
+def paired_metadata_path(npz_path: str, folder: str, suffix: str) -> str:
+    base = npz_path.rsplit("/", 2)[0]
+    stem = Path(npz_path).stem
+    return f"{base}/{folder}/{stem}.{suffix}"
+
+
+def load_target_planet(config_path: Path) -> str:
+    with config_path.open("rb") as handle:
+        raw = tomllib.load(handle)
+    return str(raw["mission"]["target_planet"])
 
 
 def index_zip(zip_path: Path) -> tuple[list[ReplayRecord], dict[str, Any]]:
@@ -131,9 +155,8 @@ def index_zip(zip_path: Path) -> tuple[list[ReplayRecord], dict[str, Any]]:
                 )
                 continue
 
-            base = name.rsplit("/", 2)[0]
-            jsonl_path = f"{base}/jsonl/{stem}.jsonl"
-            csv_path = f"{base}/csv/{stem}.csv"
+            jsonl_path = paired_metadata_path(name, "jsonl", "jsonl")
+            csv_path = paired_metadata_path(name, "csv", "csv")
             record_id = stem if duplicate_stems[stem] == 1 else name
 
             records.append(
@@ -173,7 +196,95 @@ def summarize_records(records: list[ReplayRecord]) -> dict[str, Any]:
     }
 
 
-def merge_records(session: ZipSession, selected_paths: list[str], output_path: Path) -> dict[str, Any]:
+def recompute_rewards_from_jsonl_text(
+    *,
+    stem: str,
+    arrays: dict[str, np.ndarray],
+    jsonl_text: str,
+    target_planet: str,
+) -> np.ndarray:
+    step_records = load_step_records_from_jsonl_text(stem, jsonl_text)
+    size = int(arrays["size"]) if "size" in arrays else int(arrays["states"].shape[0])
+    if len(step_records) != size:
+        raise ValueError(f"{stem}: jsonl steps {len(step_records)} != npz size {size}")
+
+    next_states = arrays["next_states"]
+    if next_states.shape[1] <= LOCAL_VELOCITY_X_INDEX:
+        raise ValueError(
+            f"{stem}: next_states does not contain local_velocity_x at index {LOCAL_VELOCITY_X_INDEX}"
+        )
+
+    new_rewards = np.empty_like(arrays["rewards"], dtype=np.float32)
+    for index, item in enumerate(step_records):
+        record = item["record"]
+        info = record["info"]
+        ship = info["ship"]
+        action = record.get("action")
+        if action is None:
+            action = info.get("requested_action")
+
+        new_rewards[index, 0] = compute_lander_reward(
+            previous_target_distance=item["previous_target_distance"],
+            target_distance=info["target_distance"],
+            action=action,
+            angular_velocity=ship["angular_velocity"],
+            local_velocity_x=next_states[index, LOCAL_VELOCITY_X_INDEX],
+            leg_contacts=ship["leg_contacts"],
+            contact=info.get("contact"),
+            success=bool(info.get("success", False)),
+            terminated=bool(record.get("terminated", False)),
+            truncated=bool(record.get("truncated", False)),
+            status=str(info.get("status", "")),
+            target_planet=target_planet,
+        )
+
+    return new_rewards
+
+
+def load_step_records_from_jsonl_text(stem: str, jsonl_text: str) -> list[dict[str, Any]]:
+    previous_target_by_episode: dict[int, float] = {}
+    step_records: list[dict[str, Any]] = []
+
+    for line_number, line in enumerate(jsonl_text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        episode = int(record["episode"])
+        step = int(record["step"])
+        info = record.get("info") or {}
+
+        if step < 0:
+            reset_info = info.get("reset") if isinstance(info, dict) else None
+            if reset_info is not None and "target_distance" in reset_info:
+                previous_target_by_episode[episode] = float(reset_info["target_distance"])
+            continue
+
+        if episode not in previous_target_by_episode:
+            raise ValueError(f"{stem}:{line_number}: missing reset target_distance for episode {episode}")
+
+        previous_target_distance = previous_target_by_episode[episode]
+        if "target_distance" not in info:
+            raise ValueError(f"{stem}:{line_number}: missing target_distance")
+
+        step_records.append(
+            {
+                "record": record,
+                "previous_target_distance": previous_target_distance,
+            }
+        )
+        previous_target_by_episode[episode] = float(info["target_distance"])
+
+    return step_records
+
+
+def merge_records(
+    session: ZipSession,
+    selected_paths: list[str],
+    output_path: Path,
+    target_max_size: int | None = None,
+    recompute_rewards: bool = True,
+    reward_config_path: Path = DEFAULT_REWARD_CONFIG,
+) -> dict[str, Any]:
     selected = {path for path in selected_paths}
     if not selected:
         raise ValueError("No replay files selected.")
@@ -188,6 +299,8 @@ def merge_records(session: ZipSession, selected_paths: list[str], output_path: P
 
     state_dim: int | None = None
     action_dim: int | None = None
+    recomputed_files = 0
+    target_planet = load_target_planet(reward_config_path) if recompute_rewards else None
 
     with zipfile.ZipFile(session.zip_path) as archive:
         for record in source_records:
@@ -195,6 +308,8 @@ def merge_records(session: ZipSession, selected_paths: list[str], output_path: P
                 for key in REQUIRED_KEYS:
                     if key not in data.files:
                         raise ValueError(f"{record.stem} is missing {key}.")
+
+                arrays = {key: np.asarray(data[key]) for key in data.files}
 
                 current_state_dim = int(data["states"].shape[1])
                 current_action_dim = int(data["actions"].shape[1])
@@ -208,11 +323,25 @@ def merge_records(session: ZipSession, selected_paths: list[str], output_path: P
                         f"{current_state_dim}x{current_action_dim} in {record.stem}."
                     )
 
-                for key in data.files:
-                    value = data[key]
+                if recompute_rewards:
+                    jsonl_path = paired_metadata_path(record.npz_path, "jsonl", "jsonl")
+                    if jsonl_path not in archive.namelist():
+                        raise ValueError(
+                            f"{record.stem}: reward recompute is enabled but matching jsonl is missing: {jsonl_path}"
+                        )
+                    jsonl_text = archive.read(jsonl_path).decode("utf-8")
+                    arrays["rewards"] = recompute_rewards_from_jsonl_text(
+                        stem=record.stem,
+                        arrays=arrays,
+                        jsonl_text=jsonl_text,
+                        target_planet=str(target_planet),
+                    )
+                    recomputed_files += 1
+
+                for key, value in arrays.items():
                     if value.shape == ():
                         continue
-                    combined[key].append(np.asarray(value))
+                    combined[key].append(value)
 
     final: dict[str, np.ndarray] = {}
     for key, arrays in combined.items():
@@ -222,8 +351,21 @@ def merge_records(session: ZipSession, selected_paths: list[str], output_path: P
         raise ValueError("No state arrays were collected from the selected files.")
 
     total_samples = int(final["states"].shape[0])
+    if target_max_size is None:
+        target_max_size = total_samples
+    target_max_size = int(target_max_size)
+    if target_max_size <= 0:
+        raise ValueError("Target buffer max_size must be greater than 0.")
+    if total_samples >= target_max_size:
+        raise ValueError(
+            "Selected transitions must be smaller than the SAC replay buffer max_size. "
+            f"selected={total_samples}, target_max_size={target_max_size}. "
+            "Increase configs/sac/... buffer.max_size or select fewer files so training can append "
+            "new environment steps without immediately overwriting loaded replay data."
+        )
+
     final["ptr"] = np.array(total_samples, dtype=np.int64)
-    final["max_size"] = np.array(total_samples, dtype=np.int64)
+    final["max_size"] = np.array(target_max_size, dtype=np.int64)
     final["size"] = np.array(total_samples, dtype=np.int64)
     final["state_dim"] = np.array(state_dim if state_dim is not None else 0, dtype=np.int64)
     final["action_dim"] = np.array(action_dim if action_dim is not None else 0, dtype=np.int64)
@@ -235,6 +377,13 @@ def merge_records(session: ZipSession, selected_paths: list[str], output_path: P
         "output_path": str(output_path),
         "selected_file_count": len(source_records),
         "transition_count": total_samples,
+        "target_buffer_max_size": target_max_size,
+        "append_headroom": target_max_size - total_samples,
+        "ptr": total_samples,
+        "recompute_rewards": recompute_rewards,
+        "reward_config_path": str(reward_config_path),
+        "target_planet": target_planet,
+        "recomputed_file_count": recomputed_files,
         "state_dim": int(final["state_dim"]),
         "action_dim": int(final["action_dim"]),
         "people": dict(Counter(record.person for record in source_records)),
@@ -342,9 +491,20 @@ class MergeNpzHandler(BaseHTTPRequestHandler):
 
         selected = payload.get("selected_paths") or []
         output_text = payload.get("output_path") or DEFAULT_OUTPUT
+        target_max_size = payload.get("target_max_size")
+        recompute_rewards = bool(payload.get("recompute_rewards", True))
+        reward_config_text = payload.get("reward_config_path") or str(DEFAULT_REWARD_CONFIG)
         output_path = Path(output_text).expanduser()
+        reward_config_path = Path(reward_config_text).expanduser()
 
-        result = merge_records(SESSIONS[session_id], selected, output_path)
+        result = merge_records(
+            SESSIONS[session_id],
+            selected,
+            output_path,
+            target_max_size,
+            recompute_rewards,
+            reward_config_path,
+        )
         self.send_json(result)
 
     def send_html(self, html: str) -> None:
@@ -552,12 +712,52 @@ INDEX_HTML = r"""<!doctype html>
     .wide { min-width: min(520px, 100%); flex: 1; }
     .output { min-width: min(680px, 100%); flex: 1; }
 
+    .config-path { min-width: min(520px, 100%); flex: 1; }
+
+    .check-label {
+      min-height: 41px;
+      display: flex;
+      grid-template-columns: none;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 12px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,.82);
+      color: var(--ink);
+      text-transform: none;
+      letter-spacing: 0;
+      font-size: 14px;
+      font-weight: 750;
+    }
+
     .table-shell {
       overflow: auto;
       max-height: 560px;
       border: 1px solid var(--line);
       border-radius: 22px;
       background: rgba(255,255,255,.62);
+    }
+
+    .list-summary {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 12px;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: rgba(255,255,255,.62);
+      color: var(--muted);
+      font-weight: 750;
+      flex-wrap: wrap;
+    }
+
+    .list-summary strong {
+      color: var(--ink);
+      font-size: 18px;
+      letter-spacing: -0.02em;
     }
 
     table {
@@ -686,6 +886,11 @@ INDEX_HTML = r"""<!doctype html>
     </section>
 
     <section class="panel">
+      <div class="list-summary">
+        <span>현재 리스트 <strong id="visibleCount">0</strong>개 / 전체 <strong id="totalCount">0</strong>개</span>
+        <span>선택 <strong id="inlineSelectedCount">0</strong>개, <strong id="inlineSelectedSteps">0</strong> transitions</span>
+        <span>append headroom <strong id="inlineHeadroom">1,000,000</strong></span>
+      </div>
       <div class="table-shell">
         <table>
           <thead>
@@ -712,6 +917,16 @@ INDEX_HTML = r"""<!doctype html>
       <div class="actions">
         <label class="output">저장 위치
           <input id="outputPath" type="text" value="train/total_replay_buffer.npz">
+        </label>
+        <label>SAC buffer.max_size
+          <input id="bufferMaxSize" type="number" min="1" value="1000000">
+        </label>
+        <label class="check-label">
+          <input id="recomputeRewards" type="checkbox" checked>
+          최신 reward function으로 재계산
+        </label>
+        <label class="config-path">Reward config
+          <input id="rewardConfigPath" type="text" value="configs/env/default_solar_system_random.toml">
         </label>
         <button id="mergeBtn" class="accent" disabled>선택 항목 merge 저장</button>
       </div>
@@ -823,11 +1038,20 @@ INDEX_HTML = r"""<!doctype html>
 
     function updateStats() {
       const selectedRecords = state.records.filter((record) => state.selected.has(record.npz_path));
+      const selectedSteps = selectedRecords.reduce((sum, record) => sum + record.size, 0);
+      const targetMaxSize = Number($('bufferMaxSize').value || 0);
+      const headroom = targetMaxSize - selectedSteps;
       $('statFiles').textContent = fmt(state.records.length);
       $('statTransitions').textContent = fmt(state.records.reduce((sum, record) => sum + record.size, 0));
       $('statSelected').textContent = fmt(selectedRecords.length);
-      $('statSelectedSteps').textContent = fmt(selectedRecords.reduce((sum, record) => sum + record.size, 0));
-      $('mergeBtn').disabled = !state.sessionId || selectedRecords.length === 0;
+      $('statSelectedSteps').textContent = fmt(selectedSteps);
+      $('visibleCount').textContent = fmt(state.filtered.length);
+      $('totalCount').textContent = fmt(state.records.length);
+      $('inlineSelectedCount').textContent = fmt(selectedRecords.length);
+      $('inlineSelectedSteps').textContent = fmt(selectedSteps);
+      $('inlineHeadroom').textContent = fmt(headroom);
+      $('inlineHeadroom').style.color = headroom > 0 ? 'var(--ink)' : 'var(--danger)';
+      $('mergeBtn').disabled = !state.sessionId || selectedRecords.length === 0 || headroom <= 0;
     }
 
     async function indexZip() {
@@ -872,7 +1096,10 @@ INDEX_HTML = r"""<!doctype html>
         body: JSON.stringify({
           session_id: state.sessionId,
           selected_paths: selected,
-          output_path: $('outputPath').value
+          output_path: $('outputPath').value,
+          target_max_size: Number($('bufferMaxSize').value || 0),
+          recompute_rewards: $('recomputeRewards').checked,
+          reward_config_path: $('rewardConfigPath').value
         })
       });
       const data = await response.json();
@@ -882,7 +1109,9 @@ INDEX_HTML = r"""<!doctype html>
         'mergeStatus',
         `저장 완료: ${data.output_path}\n` +
         `summary: ${data.summary_path}\n` +
-        `${fmt(data.selected_file_count)} files, ${fmt(data.transition_count)} transitions, dims ${data.state_dim}x${data.action_dim}`
+        `${fmt(data.selected_file_count)} files, ${fmt(data.transition_count)} transitions, dims ${data.state_dim}x${data.action_dim}\n` +
+        `ptr=${fmt(data.ptr)}, max_size=${fmt(data.target_buffer_max_size)}, append headroom=${fmt(data.append_headroom)}\n` +
+        `reward recompute=${data.recompute_rewards ? 'on' : 'off'}, recomputed files=${fmt(data.recomputed_file_count || 0)}, target=${data.target_planet || '-'}`
       );
     }
 
@@ -901,7 +1130,7 @@ INDEX_HTML = r"""<!doctype html>
       setStatus('mergeStatus', '');
     });
 
-    ['searchInput', 'personFilter', 'labelFilter', 'effFilter', 'minSteps', 'maxSteps'].forEach((id) => {
+    ['searchInput', 'personFilter', 'labelFilter', 'effFilter', 'minSteps', 'maxSteps', 'bufferMaxSize'].forEach((id) => {
       $(id).addEventListener('input', applyFilters);
       $(id).addEventListener('change', applyFilters);
     });
