@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -99,6 +100,11 @@ def load_target_planet(config_path: Path) -> str:
     with config_path.open("rb") as handle:
         raw = tomllib.load(handle)
     return str(raw["mission"]["target_planet"])
+
+
+def current_reward_fingerprint() -> str:
+    reward_path = ROOT / "src" / "advanced_lunar_lander" / "rewards.py"
+    return hashlib.sha256(reward_path.read_bytes()).hexdigest()
 
 
 def index_zip(zip_path: Path) -> tuple[list[ReplayRecord], dict[str, Any]]:
@@ -284,6 +290,7 @@ def merge_records(
     target_max_size: int | None = None,
     recompute_rewards: bool = True,
     reward_config_path: Path = DEFAULT_REWARD_CONFIG,
+    source_zip_path: Path | None = None,
 ) -> dict[str, Any]:
     selected = {path for path in selected_paths}
     if not selected:
@@ -373,6 +380,11 @@ def merge_records(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(output_path, **final)
 
+    summary_source_zip_path = source_zip_path
+    if summary_source_zip_path is None:
+        filename_path = Path(session.filename).expanduser()
+        summary_source_zip_path = filename_path if filename_path.exists() else session.zip_path
+
     summary = {
         "output_path": str(output_path),
         "selected_file_count": len(source_records),
@@ -382,8 +394,11 @@ def merge_records(
         "ptr": total_samples,
         "recompute_rewards": recompute_rewards,
         "reward_config_path": str(reward_config_path),
+        "reward_fingerprint": current_reward_fingerprint() if recompute_rewards else None,
         "target_planet": target_planet,
         "recomputed_file_count": recomputed_files,
+        "source_zip_path": str(summary_source_zip_path),
+        "source_zip_filename": session.filename,
         "state_dim": int(final["state_dim"]),
         "action_dim": int(final["action_dim"]),
         "people": dict(Counter(record.person for record in source_records)),
@@ -494,8 +509,10 @@ class MergeNpzHandler(BaseHTTPRequestHandler):
         target_max_size = payload.get("target_max_size")
         recompute_rewards = bool(payload.get("recompute_rewards", True))
         reward_config_text = payload.get("reward_config_path") or str(DEFAULT_REWARD_CONFIG)
+        source_zip_text = payload.get("source_zip_path") or ""
         output_path = Path(output_text).expanduser()
         reward_config_path = Path(reward_config_text).expanduser()
+        source_zip_path = Path(source_zip_text).expanduser() if source_zip_text else None
 
         result = merge_records(
             SESSIONS[session_id],
@@ -504,6 +521,7 @@ class MergeNpzHandler(BaseHTTPRequestHandler):
             target_max_size,
             recompute_rewards,
             reward_config_path,
+            source_zip_path,
         )
         self.send_json(result)
 
@@ -832,6 +850,9 @@ INDEX_HTML = r"""<!doctype html>
             <input id="zipFile" type="file" accept=".zip">
           </label>
         </div>
+        <label>원본 zip 경로
+          <input id="sourceZipPath" type="text" placeholder="Human_Play_Data.zip">
+        </label>
         <div class="button-row">
           <button id="indexBtn" class="accent">Zip 열기</button>
           <button id="resetBtn" class="secondary">초기화</button>
@@ -1063,6 +1084,7 @@ INDEX_HTML = r"""<!doctype html>
 
       const form = new FormData();
       form.append('zipfile', file);
+      if (!$('sourceZipPath').value.trim()) $('sourceZipPath').value = file.name;
       setStatus('uploadStatus', `업로드 및 인덱싱 중... (${file.name}, ${fmt(file.size)} bytes)`);
 
       const response = await fetch('/api/index', { method: 'POST', body: form });
@@ -1099,7 +1121,8 @@ INDEX_HTML = r"""<!doctype html>
           output_path: $('outputPath').value,
           target_max_size: Number($('bufferMaxSize').value || 0),
           recompute_rewards: $('recomputeRewards').checked,
-          reward_config_path: $('rewardConfigPath').value
+          reward_config_path: $('rewardConfigPath').value,
+          source_zip_path: $('sourceZipPath').value
         })
       });
       const data = await response.json();
