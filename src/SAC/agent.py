@@ -64,15 +64,16 @@ class Agent(L.LightningModule):
     def training_step(self, buffer_samples, batch_idx):
         q_opt, policy_opt, log_alpha_opt = self.optimizers()
 
+        # Count one Lightning global_step per full SAC update, not per optimizer.
         q_loss = loss_q(self, buffer_samples)
         q_opt.zero_grad()
         self.manual_backward(q_loss)
-        q_opt.step()
+        q_opt.optimizer.step()
 
         policy_loss = loss_policy(self, buffer_samples)
         policy_opt.zero_grad()
         self.manual_backward(policy_loss)
-        policy_opt.step()
+        policy_opt.optimizer.step()
 
         log_alpha_loss = loss_log_alpha(self, buffer_samples)
         log_alpha_opt.zero_grad()
@@ -123,4 +124,11 @@ class Agent(L.LightningModule):
 
     def on_train_batch_end(self, outputs, batch, batch_idx):
         reward = self.trainer.datamodule.step(self)
-        self.log("train/step_reward", reward, prog_bar=True)
+        env_step = self.trainer.datamodule.step_count
+        self.log_dict(
+            {
+                "train/step_reward": reward,
+                "train/env_step": env_step,
+            },
+            prog_bar=True,
+        )

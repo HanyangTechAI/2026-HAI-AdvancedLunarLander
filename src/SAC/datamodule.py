@@ -69,10 +69,14 @@ class DataModule(L.LightningDataModule):
 
         self.buffer.add(self.state, action, reward, next_state, terminated or truncated)
         self.state = next_state
-        
-        if self.save_buffer and (self.step_count % self.save_buffer_interval == 0):
-            self.buffer.save()
         self.step_count += 1
+
+        if (
+            self.save_buffer
+            and self.save_buffer_interval > 0
+            and self.step_count % self.save_buffer_interval == 0
+        ):
+            self.buffer.save()
 
         if terminated or truncated:
             self.state, _ = self.env.reset()
