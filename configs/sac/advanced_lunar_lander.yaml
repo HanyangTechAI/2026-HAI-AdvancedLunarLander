@@ -19,7 +19,7 @@ paths:
   buffer_load: "train/total_replay_buffer.npz"
 
 test:
-  render_mode: human
+  render_mode: rgb_array
   episodes: 10
 
 # training options
