@@ -121,9 +121,8 @@ class DataModule(L.LightningDataModule):
                     str(video_path),
                     wandb.Video(str(video_path), format="mp4"),
                 )
-
-                wandb.log({
-                    "train/video_table": self.video_table
-                })
-
                 self.logged_videos.add(video_path)
+
+        wandb.log({
+            "train/video_table": self.video_table
+        })
