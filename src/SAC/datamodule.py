@@ -37,10 +37,9 @@ class DataModule(L.LightningDataModule):
         self.batch_size = cfg.runner.batch_size
         self.warmup_steps = cfg.runner.warmup_steps
         self.step_count = 0
-        self.episode_count = 0
-        self.logged_videos = set()
+
         self.video_dir = None
-        self.video_table = None
+        self.uploaded_videos = set()
 
         if cfg.paths.video_save:
             self.video_dir = (
@@ -69,7 +68,8 @@ class DataModule(L.LightningDataModule):
             )
             self.state = next_state
             if terminated or truncated:
-                self.finish_episode()
+                self.state, _ = self.env.reset()
+                self.upload_videos_as_artifacts()
 
     def train_dataloader(self):
         return DataLoader(Dataset(self.buffer, self.batch_size), batch_size=None)
@@ -86,43 +86,40 @@ class DataModule(L.LightningDataModule):
         self.step_count += 1
 
         if terminated or truncated:
-            self.finish_episode()
+            self.state, _ = self.env.reset()
+            self.upload_videos_as_artifacts()
         return reward
-    def finish_episode(self):
-        self.log_latest_video_to_wandb()
-
-        self.episode_count += 1
-        self.state, _ = self.env.reset()
-
-    def log_latest_video_to_wandb(self):
+    
+    def upload_videos_as_artifacts(self):
         if self.video_dir is None:
             return
 
         if wandb.run is None:
             return
 
-        if self.video_table is None:
-            self.video_table = wandb.Table(
-                columns=["episode", "step", "video_path", "video"]
-            )
-
         video_files = sorted(self.video_dir.glob("*.mp4"))
 
         for video_path in video_files:
-            if video_path in self.logged_videos:
+            if video_path in self.uploaded_videos:
                 continue
 
-            if video_path.exists() and video_path.stat().st_size > 0:
-                print(f"[wandb video upload] {video_path}")
+            if not video_path.exists() or video_path.stat().st_size == 0:
+                continue
 
-                self.video_table.add_data(
-                    self.episode_count,
-                    self.step_count,
-                    str(video_path),
-                    wandb.Video(str(video_path), format="mp4"),
-                )
-                self.logged_videos.add(video_path)
+            artifact = wandb.Artifact(
+                name=f"video-{video_path.stem}",
+                type="video",
+                description="Recorded training episode video",
+            )
 
-        wandb.log({
-            "train/video_table": self.video_table
-        })
+            artifact.add_file(str(video_path))
+            wandb.log_artifact(artifact)
+
+            print(f"[wandb artifact upload] {video_path}")
+            self.uploaded_videos.add(video_path)
+    
+    def teardown(self, stage=None):
+        if self.env is not None:
+            self.env.close()
+
+        self.upload_videos_as_artifacts()
