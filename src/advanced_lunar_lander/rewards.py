@@ -30,8 +30,12 @@ def compute_lander_reward(
         progress_reward = delta_distance * 0.02 
 
     reward = progress_reward
+
+    distance_bonus = 1.0 / (1.0 + 0.01 * float(target_distance))
+    reward += 0.1 * distance_bonus
+
     reward -= 0.02
-    reward -= 0.002 * float(np.linalg.norm(action_array))
+    reward -= 0.001 * float(np.linalg.norm(action_array))
     reward -= 0.0015 * abs(float(angular_velocity))
     reward -= 0.0008 * float(local_velocity_x) * float(local_velocity_x)
 
