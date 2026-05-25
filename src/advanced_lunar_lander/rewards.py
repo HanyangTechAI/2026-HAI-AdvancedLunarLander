@@ -29,7 +29,7 @@ def compute_lander_reward(
     if delta_distance >= 0:
         progress_reward = delta_distance * 0.25
     else:
-        progress_reward = delta_distance * 0.02
+        progress_reward = delta_distance * 0.05
 
     reward = progress_reward
 
@@ -52,7 +52,12 @@ def compute_lander_reward(
     reward -= 0.0015 * abs(float(angular_velocity))
     reward -= 0.0008 * float(local_velocity_x) * float(local_velocity_x)
 
-    if contact is not None and _field(contact, "body_name") == target_planet:
+    contact_body = _field(contact, "body_name") if contact is not None else None
+
+    if contact_body is not None and contact_body != target_planet:
+        reward -= 5.0
+
+    if contact_body == target_planet:
         reward += 0.25 * float(leg_contact_array.sum())
         if (
             _field(contact, "safe_speed")
@@ -65,7 +70,7 @@ def compute_lander_reward(
         reward += 350.0
     elif terminated:
         if status == "landed_wrong_body":
-            reward -= 60.0
+            reward -= 200.0
         else:
             reward -= 140.0
     elif truncated:
