@@ -7,6 +7,8 @@ import numpy as np
 
 def compute_lander_reward(
     *,
+    previous_source_distance: float,
+    source_distance: float,
     previous_target_distance: float,
     target_distance: float,
     action: Any,
@@ -27,12 +29,23 @@ def compute_lander_reward(
     if delta_distance >= 0:
         progress_reward = delta_distance * 0.25
     else:
-        progress_reward = delta_distance * 0.02 
+        progress_reward = delta_distance * 0.02
 
     reward = progress_reward
 
     distance_bonus = 1.0 / (1.0 + 0.01 * float(target_distance))
     reward += 0.1 * distance_bonus
+
+    # 출발 행성에서 멀어질수록 보상
+
+    source_escape_delta = float(source_distance) - float(previous_source_distance)
+
+    if source_escape_delta > 0:
+        reward += source_escape_delta * 0.05
+
+    # 출발 행성 근처에 계속 머무르면 약한 패널티
+    if float(source_distance) < 120.0:
+        reward -= 0.03
 
     reward -= 0.02
     reward -= 0.001 * float(np.linalg.norm(action_array))
@@ -41,7 +54,11 @@ def compute_lander_reward(
 
     if contact is not None and _field(contact, "body_name") == target_planet:
         reward += 0.25 * float(leg_contact_array.sum())
-        if _field(contact, "safe_speed") and _field(contact, "safe_spin") and not _field(contact, "hull_contact"):
+        if (
+            _field(contact, "safe_speed")
+            and _field(contact, "safe_spin")
+            and not _field(contact, "hull_contact")
+        ):
             reward += 0.2
 
     if success:

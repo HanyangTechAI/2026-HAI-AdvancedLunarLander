@@ -62,6 +62,7 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
             dtype=np.float32,
         )
         self._last_target_distance = self._target_surface_distance(self.result.bodies)
+        self._last_source_distance = self._source_surface_distance(self.result.bodies)
 
     def reset(
         self,
@@ -77,6 +78,7 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
         self.simulation.set_seed(seed)
         self.result = self.simulation.reset()
         self._last_target_distance = self._target_surface_distance(self.result.bodies)
+        self._last_source_distance = self._source_surface_distance(self.result.bodies)
         return self._build_observation(self.result), self._build_info(self.result)
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
@@ -134,9 +136,12 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
     def _build_reward(self, result: StepResult, action: np.ndarray) -> float:
         """Compute a shaped reward that encourages progress and safe landing."""
         target_distance = self._target_surface_distance(result.bodies)
+        source_distance = self._source_surface_distance(result.bodies)
         reward = compute_lander_reward(
             previous_target_distance=self._last_target_distance,
             target_distance=target_distance,
+            previous_source_distance=self._last_source_distance,
+            source_distance=source_distance,
             action=action,
             angular_velocity=result.ship.angular_velocity,
             local_velocity_x=result.ship.local_velocity[0],
@@ -149,6 +154,7 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
             target_planet=self.scenario.mission.target_planet,
         )
         self._last_target_distance = target_distance
+        self._last_source_distance = source_distance
         return reward
 
     def _build_observation(self, result: StepResult) -> np.ndarray:
@@ -257,6 +263,10 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
         """Measure ship-to-target distance using surface-to-surface separation."""
         target = next(body for body in bodies if body.name == self.scenario.mission.target_planet)
         return self.simulation.surface_distance_to(target)
+    def _source_surface_distance(self, bodies: list[BodyState]) -> float:
+        """Measure ship-to-source distance using surface-to-surface separation."""
+        source = next(body for body in bodies if body.name == self.scenario.mission.source_planet)
+        return self.simulation.surface_distance_to(source)
 
     def _render_camera(self) -> tuple[np.ndarray, float]:
         mission_bodies = [
