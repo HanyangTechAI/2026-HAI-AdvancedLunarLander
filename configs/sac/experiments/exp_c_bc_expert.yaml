@@ -1,0 +1,15 @@
+# @package _global_
+
+defaults:
+  - /advanced_lunar_lander_long
+  - _self_
+
+wandb:
+  project: "SAC-exp-C-bc-expert"
+
+paths:
+  buffer_load: "outputs/datasets/human_replay_stable_reward_v2.npz"
+  expert_buffer_load: "outputs/datasets/human_replay_stable_reward_v2.npz"
+
+runner:
+  expert_batch_ratio: 0.25

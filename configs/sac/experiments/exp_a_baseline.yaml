@@ -1,0 +1,18 @@
+# @package _global_
+
+defaults:
+  - /advanced_lunar_lander_long
+  - _self_
+
+wandb:
+  project: "SAC-exp-A-baseline"
+
+paths:
+  buffer_load: "outputs/datasets/human_replay_stable_reward_v2.npz"
+  expert_buffer_load: null
+
+agent:
+  bc_policy_path: null
+
+runner:
+  expert_batch_ratio: 0.0

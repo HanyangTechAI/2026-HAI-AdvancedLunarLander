@@ -5,7 +5,7 @@ import time
 
 
 class ReplayBuffer:
-    def __init__(self, cfg):
+    def __init__(self, cfg, load_path=None, save_buffer=True):
         self.max_size = int(cfg.buffer.max_size)
         self.ptr = 0
         self.size = 0
@@ -18,12 +18,15 @@ class ReplayBuffer:
         )
         self.dones = np.empty((self.max_size, 1), dtype=np.float32)
 
-        if cfg.paths.buffer_save:
-            self.save_path = Path(cfg.paths.buffer_save)
+        self.save_path = None
+        buffer_save = _cfg_get(cfg.paths, "buffer_save", None)
+        if save_buffer and buffer_save:
+            self.save_path = Path(buffer_save)
             self.save_path = self.save_path / f"buffer_{time.strftime('%Y-%m-%d_%H-%M-%S')}"
 
-        if cfg.paths.buffer_load:
-            self.load(cfg.paths.buffer_load)
+        buffer_load = load_path if load_path is not None else _cfg_get(cfg.paths, "buffer_load", None)
+        if buffer_load:
+            self.load(buffer_load)
 
     def __len__(self):
         return self.size
@@ -56,6 +59,8 @@ class ReplayBuffer:
         )
 
     def save(self):
+        if self.save_path is None:
+            return
         self.save_path.mkdir(parents=True, exist_ok=True)
         np.savez(
             self.save_path / f"{time.strftime('%Y-%m-%d_%H-%M-%S')}.npz",
@@ -66,16 +71,28 @@ class ReplayBuffer:
             dones=self.dones[: self.size],
             ptr=self.ptr,
             size=self.size,
+            max_size=self.max_size,
+            state_dim=self.states.shape[1],
+            action_dim=self.actions.shape[1],
         )
 
     def load(self, path: str):
         path = Path(path)
         data = np.load(path)
+        loaded_size = int(data["size"]) if "size" in data.files else int(data["states"].shape[0])
+        if loaded_size > self.max_size:
+            raise ValueError(f"Loaded buffer size {loaded_size} exceeds max_size {self.max_size}.")
 
-        self.states[: data["states"].shape[0]] = data["states"]
-        self.actions[: data["actions"].shape[0]] = data["actions"]
-        self.rewards[: data["rewards"].shape[0]] = data["rewards"]
-        self.next_states[: data["next_states"].shape[0]] = data["next_states"]
-        self.dones[: data["dones"].shape[0]] = data["dones"]
-        self.ptr = data["ptr"]
-        self.size = data["size"]
+        self.states[:loaded_size] = data["states"][:loaded_size]
+        self.actions[:loaded_size] = data["actions"][:loaded_size]
+        self.rewards[:loaded_size] = data["rewards"][:loaded_size]
+        self.next_states[:loaded_size] = data["next_states"][:loaded_size]
+        self.dones[:loaded_size] = data["dones"][:loaded_size]
+        self.ptr = int(data["ptr"]) if "ptr" in data.files else loaded_size % self.max_size
+        self.size = loaded_size
+
+
+def _cfg_get(container, key, default=None):
+    if hasattr(container, "get"):
+        return container.get(key, default)
+    return getattr(container, key, default)

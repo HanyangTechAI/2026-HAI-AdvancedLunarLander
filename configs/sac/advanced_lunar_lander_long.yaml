@@ -1,0 +1,94 @@
+mode:
+  train: true
+
+env:
+  env_id: "AdvancedLunarLander-v0"
+  env_module: "advanced_lunar_lander"
+  render_mode: null
+  scenario_path: "configs/env/default_solar_system_random.toml"
+
+paths:
+  output_dir: "outputs"
+
+  # replay buffer 저장 위치
+  buffer_save: "outputs/buffers_long"
+
+  # 학습 중 영상 저장은 끔
+  video_save: null
+
+  # 처음부터 새 SAC agent로 시작
+  agent_checkpoint: null
+
+  # 사람이 플레이한 stable replay buffer + 착륙 직전 tail oversampling
+  buffer_load: "outputs/datasets/human_replay_stable_reward_v2_tailx3.npz"
+  expert_buffer_load: "outputs/datasets/human_replay_stable_reward_v2_tailx3.npz"
+
+test:
+  render_mode: human
+  episodes: 10
+
+wandb:
+  project: "SAC-AdvancedLunarLander-Long"
+  output_dir: "outputs"
+
+lightning:
+  accelerator: "auto"
+  devices: 1
+
+  # 장기 학습 step 수
+  max_steps: 1000000
+
+  # validation은 사용하지 않음
+  val_check_interval: 0
+
+  # 로그를 너무 자주 찍지 않게 설정
+  log_every_n_steps: 100
+
+checkpoint:
+  enable: true
+
+  # 5만 step마다 checkpoint 저장
+  every_n_train_steps: 50000
+
+agent:
+  state_dim: 76
+  action_dim: 4
+
+  q_hidden_layers: 1
+  q_hidden_dim: 256
+
+  policy_hidden_layers: 1
+  policy_hidden_dim: 256
+
+  q_lr: 3.0e-4
+  policy_lr: 1.0e-4
+  log_alpha_lr: 3.0e-5
+
+  gamma: 0.99
+  tau: 0.005
+
+  # alpha 폭주를 줄이기 위해 기본값보다 보수적으로 설정
+  target_entropy: -2.0
+
+  bc_policy_path: "outputs/models/bc_policy_raw.pt"
+
+buffer:
+  # 사람 데이터 약 31만 개 + 새 경험까지 넉넉하게 저장
+  max_size: 3000000
+
+runner:
+  batch_size: 256
+
+  # 재현 가능하게 고정. 랜덤하게 하고 싶으면 null로 바꿔도 됨
+  seed: 0
+
+  # 사람 데이터가 이미 있으므로 랜덤 warmup 생략
+  warmup_steps: 0
+  expert_batch_ratio: 0.25
+
+  # video_save가 null이면 사실상 의미 없음
+  video_save_episode: 10
+  video_save_interval: 10
+
+  # 5만 step마다 buffer 저장
+  buffer_save_interval: 50000

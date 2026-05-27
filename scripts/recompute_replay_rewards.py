@@ -34,7 +34,7 @@ def main() -> None:
     output_dir = args.output_dir or input_dir / "reward-recomputed"
     output_npz_dir = npz_dir if args.overwrite else output_dir / "npz"
 
-    target_planet = _load_target_planet(args.config)
+    source_planet, target_planet = _load_mission_planets(args.config)
     paths = sorted(npz_dir.glob(args.pattern))
     if not paths:
         raise SystemExit(f"No npz files matched {npz_dir / args.pattern}.")
@@ -48,7 +48,7 @@ def main() -> None:
             raise FileNotFoundError(f"Missing matching jsonl file: {jsonl_path}")
 
         output_path = output_npz_dir / npz_path.name
-        count = recompute_file(npz_path, jsonl_path, output_path, target_planet)
+        count = recompute_file(npz_path, jsonl_path, output_path, source_planet, target_planet)
         total_files += 1
         total_steps += count
         print(f"{npz_path.name}: rewrote {count} rewards -> {output_path}")
@@ -56,7 +56,13 @@ def main() -> None:
     print(f"done: {total_files} files, {total_steps} transitions")
 
 
-def recompute_file(npz_path: Path, jsonl_path: Path, output_path: Path, target_planet: str) -> int:
+def recompute_file(
+    npz_path: Path,
+    jsonl_path: Path,
+    output_path: Path,
+    source_planet: str,
+    target_planet: str,
+) -> int:
     with np.load(npz_path) as data:
         arrays = {key: data[key] for key in data.files}
 
@@ -91,6 +97,11 @@ def recompute_file(npz_path: Path, jsonl_path: Path, output_path: Path, target_p
             truncated=bool(record.get("truncated", False)),
             status=str(info.get("status", "")),
             target_planet=target_planet,
+            lander_position=ship.get("position"),
+            lander_velocity=ship.get("velocity"),
+            target_position=_body_position(info, target_planet),
+            source_planet=source_planet,
+            step_count=int(info.get("step_count", index + 1)),
         )
 
     arrays["rewards"] = new_rewards
@@ -134,10 +145,18 @@ def _load_step_records(jsonl_path: Path) -> list[dict[str, object]]:
     return step_records
 
 
-def _load_target_planet(config_path: Path) -> str:
+def _body_position(info: dict[str, object], body_name: str):
+    for body in info.get("bodies", []) or []:
+        if body.get("name") == body_name:
+            return body.get("position")
+    return None
+
+
+def _load_mission_planets(config_path: Path) -> tuple[str, str]:
     with config_path.open("rb") as handle:
         raw = tomllib.load(handle)
-    return str(raw["mission"]["target_planet"])
+    mission = raw["mission"]
+    return str(mission["source_planet"]), str(mission["target_planet"])
 
 
 if __name__ == "__main__":

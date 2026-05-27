@@ -33,6 +33,7 @@ def _trainer(cfg, agent):
         **cfg.lightning,
         logger=wandb_logger,
         callbacks=callbacks,
+        enable_checkpointing=bool(cfg.checkpoint.enable and cfg.mode.train),
     )
 
     return trainer
@@ -45,14 +46,34 @@ def train(cfg):
     if cfg.paths.agent_checkpoint:
         print(f"Loading agent from checkpoint: {cfg.paths.agent_checkpoint}")
         agent = Agent.load_from_checkpoint(
-            cfg.paths.agent_checkpoint, weights_only=False
+            cfg.paths.agent_checkpoint, weights_only=False, load_bc_policy=False
         )
     else:
         agent = Agent(cfg.agent)
 
     buffer = ReplayBuffer(cfg)
-    dm = DataModule(cfg, buffer)
+    expert_buffer = None
+    expert_batch_ratio = _cfg_get(cfg.runner, "expert_batch_ratio", 0.0)
+    expert_buffer_load = _cfg_get(cfg.paths, "expert_buffer_load", None)
+    if expert_buffer_load and float(expert_batch_ratio or 0.0) > 0.0:
+        expert_buffer = ReplayBuffer(cfg, load_path=expert_buffer_load, save_buffer=False)
+        expert_batch_size = int(round(cfg.runner.batch_size * float(expert_batch_ratio)))
+        normal_batch_size = cfg.runner.batch_size - expert_batch_size
+        print(
+            "[SAC] Expert replay mixing enabled: "
+            f"normal_batch={normal_batch_size}, "
+            f"expert_batch={expert_batch_size}, "
+            f"path={expert_buffer_load}"
+        )
+
+    dm = DataModule(cfg, buffer, expert_buffer=expert_buffer)
     trainer = _trainer(cfg, agent)
     trainer.fit(agent, datamodule=dm)
 
     return agent, buffer, dm, trainer
+
+
+def _cfg_get(container, key, default=None):
+    if hasattr(container, "get"):
+        return container.get(key, default)
+    return getattr(container, key, default)

@@ -1,0 +1,20 @@
+# @package _global_
+
+defaults:
+  - /advanced_lunar_lander_long
+  - _self_
+
+wandb:
+  project: "SAC-exp-D-final"
+
+paths:
+  buffer_load: "outputs/datasets/human_replay_stable_reward_v2_tailx3.npz"
+  expert_buffer_load: "outputs/datasets/human_replay_stable_reward_v2_tailx3.npz"
+
+agent:
+  policy_lr: 1.0e-4
+  log_alpha_lr: 3.0e-5
+  target_entropy: -2.0
+
+runner:
+  expert_batch_ratio: 0.25

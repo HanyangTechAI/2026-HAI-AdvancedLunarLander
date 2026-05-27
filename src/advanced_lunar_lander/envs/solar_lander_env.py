@@ -28,7 +28,7 @@ from advanced_lunar_lander.sim.physics import SolarSystemSimulation, ship_hull_l
 class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
     """Continuous-control RL environment for the interplanetary lander task."""
 
-    metadata = {"render_modes": ["rgb_array"], "render_fps": 30}
+    metadata = {"render_modes": ["human", "rgb_array"], "render_fps": 30}
 
     def __init__(
         self,
@@ -89,14 +89,18 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
 
     def render(self) -> np.ndarray | None:
         """Render the current environment state as an RGB frame."""
-        if self.render_mode != "rgb_array":
+        if self.render_mode not in {"human", "rgb_array"}:
             return None
 
         import pygame
 
         if self._render_surface is None:
             pygame.init()
-            self._render_surface = pygame.Surface((self.render_width, self.render_height))
+            if self.render_mode == "human":
+                self._render_surface = pygame.display.set_mode((self.render_width, self.render_height))
+                pygame.display.set_caption("Advanced Lunar Lander")
+            else:
+                self._render_surface = pygame.Surface((self.render_width, self.render_height))
 
         surface = self._render_surface
         surface.fill((7, 10, 18))
@@ -125,15 +129,25 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
             color = (120, 245, 160) if self.result.success else (255, 105, 105)
             pygame.draw.rect(surface, color, pygame.Rect(0, 0, self.render_width, 8))
 
+        if self.render_mode == "human":
+            pygame.event.pump()
+            pygame.display.flip()
+            return None
+
         frame = pygame.surfarray.array3d(surface)
         return np.transpose(frame, (1, 0, 2)).copy()
 
     def close(self) -> None:
+        if self.render_mode == "human" and self._render_surface is not None:
+            import pygame
+
+            pygame.display.quit()
         self._render_surface = None
 
     def _build_reward(self, result: StepResult, action: np.ndarray) -> float:
         """Compute a shaped reward that encourages progress and safe landing."""
         target_distance = self._target_surface_distance(result.bodies)
+        target_position = result.target_body.position if result.target_body is not None else None
         reward = compute_lander_reward(
             previous_target_distance=self._last_target_distance,
             target_distance=target_distance,
@@ -147,6 +161,11 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
             truncated=result.truncated,
             status=result.status,
             target_planet=self.scenario.mission.target_planet,
+            lander_position=result.ship.position,
+            lander_velocity=result.ship.velocity,
+            target_position=target_position,
+            source_planet=self.scenario.mission.source_planet,
+            step_count=result.step_count,
         )
         self._last_target_distance = target_distance
         return reward

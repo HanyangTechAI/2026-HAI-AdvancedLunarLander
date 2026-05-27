@@ -7,7 +7,7 @@ from .objectives import loss_log_alpha, loss_policy, loss_q
 
 
 class Agent(L.LightningModule):
-    def __init__(self, cfg=None, **kwargs):
+    def __init__(self, cfg=None, load_bc_policy=True, **kwargs):
         super().__init__()
         if cfg is not None:
             self.save_hyperparameters(cfg)
@@ -28,6 +28,11 @@ class Agent(L.LightningModule):
             self.config.policy_hidden_dim,
             self.config.policy_hidden_layers,
         )
+        # This only initializes a fresh run. Full Lightning checkpoint resume restores
+        # policy/Q/alpha state afterward, so train(cfg.paths.agent_checkpoint=...) skips it.
+        if load_bc_policy:
+            self._load_bc_policy_if_configured()
+
         self.target_q_network = TwinQNetwork(
             self.config.state_dim,
             self.config.action_dim,
@@ -39,6 +44,20 @@ class Agent(L.LightningModule):
 
         self.test_mode = False
         self.automatic_optimization = False
+
+    def _load_bc_policy_if_configured(self):
+        bc_policy_path = (
+            self.config.get("bc_policy_path", None)
+            if hasattr(self.config, "get")
+            else getattr(self.config, "bc_policy_path", None)
+        )
+
+        if bc_policy_path:
+            checkpoint = torch.load(
+                bc_policy_path, map_location="cpu", weights_only=False
+            )
+            self.policy_network.load_state_dict(checkpoint["policy_state_dict"])
+            print(f"[SAC] Loaded BC policy weights from {bc_policy_path}")
 
     def set_test(self, test_mode=True):
         self.test_mode = test_mode
@@ -120,5 +139,23 @@ class Agent(L.LightningModule):
         return action.squeeze(0).cpu().numpy()
 
     def on_train_batch_end(self, outputs, batch, batch_idx):
-        reward = self.trainer.datamodule.step(self)
+        step_result = self.trainer.datamodule.step(self)
+        if isinstance(step_result, dict):
+            reward = step_result["reward"]
+            episode_metrics = step_result.get("episode_metrics")
+        else:
+            reward = step_result
+            episode_metrics = None
+
         self.log("train/step_reward", reward, prog_bar=True)
+        if episode_metrics:
+            self.log_dict(
+                {
+                    "train/episode_reward": episode_metrics["episode_reward"],
+                    "train/success": float(episode_metrics["success"]),
+                    "train/final_target_distance": episode_metrics["final_target_distance"],
+                    "train/landed_start_planet": float(episode_metrics["landed_start_planet"]),
+                    "train/landed_wrong_body": float(episode_metrics["landed_wrong_body"]),
+                },
+                prog_bar=False,
+            )
