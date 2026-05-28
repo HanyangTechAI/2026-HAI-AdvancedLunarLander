@@ -137,11 +137,30 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
         """Compute a shaped reward that encourages progress and safe landing."""
         target_distance = self._target_surface_distance(result.bodies)
         source_distance = self._source_surface_distance(result.bodies)
+
+        target = next(
+            body for body in result.bodies
+            if body.name == self.scenario.mission.target_planet
+        )
+
+        ship_pos = np.asarray(result.ship.position, dtype=np.float64)
+        ship_vel = np.asarray(result.ship.velocity, dtype=np.float64)
+        target_pos = np.asarray(target.position, dtype=np.float64)
+        target_vel = np.asarray(target.velocity, dtype=np.float64)
+
+        to_target = target_pos - ship_pos
+        to_target_norm = np.linalg.norm(to_target) + 1e-6
+        target_direction = to_target / to_target_norm
+
+        relative_velocity = ship_vel - target_vel
+        target_approach_speed = float(np.dot(relative_velocity, target_direction))
+
         reward = compute_lander_reward(
             previous_target_distance=self._last_target_distance,
             target_distance=target_distance,
             previous_source_distance=self._last_source_distance,
             source_distance=source_distance,
+            target_approach_speed=target_approach_speed,
             action=action,
             angular_velocity=result.ship.angular_velocity,
             local_velocity_x=result.ship.local_velocity[0],
@@ -264,11 +283,6 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
         """Measure ship-to-target distance using surface-to-surface separation."""
         target = next(body for body in bodies if body.name == self.scenario.mission.target_planet)
         return self.simulation.surface_distance_to(target)
-    def _source_surface_distance(self, bodies: list[BodyState]) -> float:
-        """Measure ship-to-source distance using surface-to-surface separation."""
-        source = next(body for body in bodies if body.name == self.scenario.mission.source_planet)
-        return self.simulation.surface_distance_to(source)
-
     def _source_surface_distance(self, bodies: list[BodyState]) -> float:
         """Measure ship-to-source distance using surface-to-surface separation."""
         source = next(body for body in bodies if body.name == self.scenario.mission.source_planet)

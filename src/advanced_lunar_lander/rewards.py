@@ -11,6 +11,7 @@ def compute_lander_reward(
     source_distance: float,
     previous_target_distance: float,
     target_distance: float,
+    target_approach_speed: float,
     action: Any,
     angular_velocity: float,
     local_velocity_x: float,
@@ -35,6 +36,13 @@ def compute_lander_reward(
 
     distance_bonus = 1.0 / (1.0 + 0.01 * float(target_distance))
     reward += 0.3 * distance_bonus
+
+    approach_speed = float(np.clip(target_approach_speed, -30.0, 30.0))
+
+    if approach_speed >= 0:
+        reward += 0.04 * approach_speed
+    else:
+        reward += 0.02 * approach_speed
 
     # 출발 행성에서 멀어질수록 보상
 
