@@ -27,10 +27,12 @@ class DataModule(L.LightningDataModule):
         if cfg.env.env_module:
             importlib.import_module(cfg.env.env_module)
 
-        if cfg.env.render_mode is None:
-            self.env = gym.make(cfg.env.env_id)
-        else:
-            self.env = gym.make(cfg.env.env_id, render_mode=cfg.env.render_mode)
+        env_kwargs = {}
+        if cfg.env.get("scenario_path"):
+            env_kwargs["scenario_path"] = cfg.env.scenario_path
+        if cfg.env.render_mode is not None:
+            env_kwargs["render_mode"] = cfg.env.render_mode
+        self.env = gym.make(cfg.env.env_id, **env_kwargs)
         self.buffer = buffer
         self.batch_size = cfg.runner.batch_size
         self.warmup_steps = cfg.runner.warmup_steps

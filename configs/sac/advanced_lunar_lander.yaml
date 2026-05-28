@@ -5,6 +5,7 @@ env:
   env_id: "AdvancedLunarLander-v0"
   env_module: "advanced_lunar_lander"
   render_mode: "rgb_array"
+  scenario_path: "configs/env/default_solar_system_random.toml"
 
 paths:
   output_dir: "outputs"
@@ -48,11 +49,11 @@ agent:
 
   q_lr: 3.0e-4
   policy_lr: 3.0e-4
-  log_alpha_lr: 3.0e-4
+  log_alpha_lr: 3.0e-5
 
   gamma: 0.99
   tau: 0.005
-  target_entropy: -4.0
+  target_entropy: -2.0
 
 buffer:
   original_state_dim: 76

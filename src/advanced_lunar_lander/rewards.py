@@ -22,7 +22,7 @@ def compute_lander_reward(
 ) -> float:
     action_array = np.asarray(action, dtype=np.float64)
     leg_contact_array = np.asarray(leg_contacts, dtype=np.float64)
-    progress_reward = (float(previous_target_distance) - float(target_distance)) * 0.025
+    progress_reward = np.maximum(0, (float(previous_target_distance) - float(target_distance))* 0.25) 
 
     reward = progress_reward
     reward -= 0.02
