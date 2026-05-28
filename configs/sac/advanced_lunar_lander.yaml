@@ -39,7 +39,7 @@ checkpoint:
   every_n_train_steps: 10000
 
 agent:
-  state_dim: 11
+  state_dim: 13
   action_dim: 4
 
   q_hidden_layers: 1
