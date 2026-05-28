@@ -62,7 +62,7 @@ buffer:
 runner:
   batch_size: 256
   seed: null
-  warmup_steps: 0
+  warmup_steps: 1000
 
   video_save_episode: 10
   buffer_save_interval: 10000
