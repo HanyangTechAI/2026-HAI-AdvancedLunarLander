@@ -30,6 +30,16 @@ advanced-lunar-lander = "advanced_lunar_lander.cli:main"
 [tool.uv]
 default-groups = ["dev"]
 
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cu130", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
 [tool.setuptools]
 package-dir = {"" = "src"}
 
