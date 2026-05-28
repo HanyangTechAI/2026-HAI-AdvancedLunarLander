@@ -36,35 +36,35 @@ lightning:
 
 checkpoint:
   enable: true
-  every_n_train_steps: 10000
+  every_n_train_steps: 30000
 
 agent:
   state_dim: 9
   action_dim: 4
 
-  q_hidden_layers: 1
+  q_hidden_layers: 10
   q_hidden_dim: 256
-  policy_hidden_layers: 1
+  policy_hidden_layers: 10
   policy_hidden_dim: 256
 
   q_lr: 3.0e-4
-  policy_lr: 3.0e-4
+  policy_lr: 3.0e-5
   log_alpha_lr: 3.0e-5
 
-  gamma: 0.99
+  gamma: 0.5
   tau: 0.005
-  target_entropy: -4.0
+  target_entropy: -0
 
 buffer:
   original_state_dim: 76
   max_size: 3000000
   refresh_rewards_on_train: true
-  demo_ratio: 0.7
+  demo_ratio: 0.3
 
 runner:
   batch_size: 256
   seed: null
   warmup_steps: 0
 
-  video_save_episode: 30
+  video_save_episode: 2
   buffer_save_interval: 50000
