@@ -40,20 +40,23 @@ def compute_lander_reward(
 
     source_escape_delta = float(source_distance) - float(previous_source_distance)
 
-    SOURCE_SAFE_DISTANCE = 150.0
+    SOURCE_ESCAPE_DISTANCE = 150.0
     SOURCE_NEAR_DISTANCE = 80.0
 
-    # 출발 행성 근처에서 멀어질 때만 보상
-    if float(source_distance) < SOURCE_SAFE_DISTANCE and source_escape_delta > 0:
-        reward += source_escape_delta * 0.05
+    # 출발 행성을 '실제로 벗어났을 때' 한 번 큰 보상
+    if (
+        float(previous_source_distance) < SOURCE_ESCAPE_DISTANCE
+        and float(source_distance) >= SOURCE_ESCAPE_DISTANCE
+    ):
+        reward += 20.0
 
-    # 출발 행성 근처에서 다시 가까워질 때만 패널티
-    if float(source_distance) < SOURCE_SAFE_DISTANCE and source_escape_delta < 0:
-        reward += source_escape_delta * 0.08
+    # 출발 행성 근처에서 다시 가까워지면 패널티
+    if float(source_distance) < SOURCE_ESCAPE_DISTANCE and source_escape_delta < 0:
+        reward += source_escape_delta * 0.12
 
-    # 출발 행성에 너무 가까이 머무르면 추가 패널티
+    # 출발 행성에 너무 가까이 머무르면 패널티
     if float(source_distance) < SOURCE_NEAR_DISTANCE:
-        reward -= 0.03
+        reward -= 0.08
 
     reward -= 0.02
     reward -= 0.001 * float(np.linalg.norm(action_array))
@@ -63,7 +66,7 @@ def compute_lander_reward(
     contact_body = _field(contact, "body_name") if contact is not None else None
 
     if contact_body is not None and contact_body != target_planet:
-        reward -= 5.0
+        reward -= 10.0
 
     if contact_body == target_planet:
         reward += 0.25 * float(leg_contact_array.sum())
