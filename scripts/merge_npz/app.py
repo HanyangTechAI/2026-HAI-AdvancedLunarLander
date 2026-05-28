@@ -102,6 +102,12 @@ def load_target_planet(config_path: Path) -> str:
     return str(raw["mission"]["target_planet"])
 
 
+def load_reward_context(config_path: Path) -> tuple[str, str, float]:
+    with config_path.open("rb") as handle:
+        raw = tomllib.load(handle)
+    return str(raw["mission"]["source_planet"]), str(raw["mission"]["target_planet"]), float(raw["ship"]["radius"])
+
+
 def current_reward_fingerprint() -> str:
     reward_path = ROOT / "src" / "advanced_lunar_lander" / "rewards.py"
     return hashlib.sha256(reward_path.read_bytes()).hexdigest()
@@ -207,9 +213,11 @@ def recompute_rewards_from_jsonl_text(
     stem: str,
     arrays: dict[str, np.ndarray],
     jsonl_text: str,
+    source_planet: str,
     target_planet: str,
+    ship_radius: float,
 ) -> np.ndarray:
-    step_records = load_step_records_from_jsonl_text(stem, jsonl_text)
+    step_records = load_step_records_from_jsonl_text(stem, jsonl_text, source_planet, ship_radius)
     size = int(arrays["size"]) if "size" in arrays else int(arrays["states"].shape[0])
     if len(step_records) != size:
         raise ValueError(f"{stem}: jsonl steps {len(step_records)} != npz size {size}")
@@ -232,6 +240,8 @@ def recompute_rewards_from_jsonl_text(
         new_rewards[index, 0] = compute_lander_reward(
             previous_target_distance=item["previous_target_distance"],
             target_distance=info["target_distance"],
+            previous_source_distance=item["previous_source_distance"],
+            source_distance=item["source_distance"],
             action=action,
             angular_velocity=ship["angular_velocity"],
             local_velocity_x=next_states[index, LOCAL_VELOCITY_X_INDEX],
@@ -247,8 +257,14 @@ def recompute_rewards_from_jsonl_text(
     return new_rewards
 
 
-def load_step_records_from_jsonl_text(stem: str, jsonl_text: str) -> list[dict[str, Any]]:
+def load_step_records_from_jsonl_text(
+    stem: str,
+    jsonl_text: str,
+    source_planet: str,
+    ship_radius: float,
+) -> list[dict[str, Any]]:
     previous_target_by_episode: dict[int, float] = {}
+    previous_source_by_episode: dict[int, float] = {}
     step_records: list[dict[str, Any]] = []
 
     for line_number, line in enumerate(jsonl_text.splitlines(), start=1):
@@ -263,24 +279,54 @@ def load_step_records_from_jsonl_text(stem: str, jsonl_text: str) -> list[dict[s
             reset_info = info.get("reset") if isinstance(info, dict) else None
             if reset_info is not None and "target_distance" in reset_info:
                 previous_target_by_episode[episode] = float(reset_info["target_distance"])
+            if reset_info is not None:
+                previous_source_by_episode[episode] = source_distance_from_info(
+                    reset_info,
+                    source_planet,
+                    ship_radius,
+                )
             continue
 
         if episode not in previous_target_by_episode:
             raise ValueError(f"{stem}:{line_number}: missing reset target_distance for episode {episode}")
+        if episode not in previous_source_by_episode:
+            raise ValueError(f"{stem}:{line_number}: missing reset source_distance for episode {episode}")
 
         previous_target_distance = previous_target_by_episode[episode]
+        previous_source_distance = previous_source_by_episode[episode]
         if "target_distance" not in info:
             raise ValueError(f"{stem}:{line_number}: missing target_distance")
+        source_distance = source_distance_from_info(info, source_planet, ship_radius)
 
         step_records.append(
             {
                 "record": record,
                 "previous_target_distance": previous_target_distance,
+                "previous_source_distance": previous_source_distance,
+                "source_distance": source_distance,
             }
         )
         previous_target_by_episode[episode] = float(info["target_distance"])
+        previous_source_by_episode[episode] = source_distance
 
     return step_records
+
+
+def source_distance_from_info(info: dict[str, Any], source_planet: str, ship_radius: float) -> float:
+    if "source_distance" in info:
+        return float(info["source_distance"])
+
+    ship = info.get("ship")
+    bodies = info.get("bodies")
+    if not isinstance(ship, dict) or not isinstance(bodies, list):
+        raise KeyError("source_distance requires info['ship'] and info['bodies']")
+
+    ship_position = np.asarray(ship["position"], dtype=np.float64)
+    for body in bodies:
+        if isinstance(body, dict) and body.get("name") == source_planet:
+            body_position = np.asarray(body["position"], dtype=np.float64)
+            return float(np.linalg.norm(ship_position - body_position) - float(body["radius"]) - ship_radius)
+    raise KeyError(f"Unable to find source body {source_planet}")
 
 
 def merge_records(
@@ -307,7 +353,9 @@ def merge_records(
     state_dim: int | None = None
     action_dim: int | None = None
     recomputed_files = 0
-    target_planet = load_target_planet(reward_config_path) if recompute_rewards else None
+    source_planet, target_planet, ship_radius = (
+        load_reward_context(reward_config_path) if recompute_rewards else (None, None, None)
+    )
 
     with zipfile.ZipFile(session.zip_path) as archive:
         for record in source_records:
@@ -341,7 +389,9 @@ def merge_records(
                         stem=record.stem,
                         arrays=arrays,
                         jsonl_text=jsonl_text,
+                        source_planet=str(source_planet),
                         target_planet=str(target_planet),
+                        ship_radius=float(ship_radius),
                     )
                     recomputed_files += 1
 

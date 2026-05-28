@@ -215,6 +215,7 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
             "elapsed_time": result.elapsed_time,
             "step_count": result.step_count,
             "target_distance": self._target_surface_distance(result.bodies),
+            "source_distance": self._source_surface_distance(result.bodies),
             "ship": {
                 "position": result.ship.position.copy(),
                 "velocity": result.ship.velocity.copy(),
@@ -263,6 +264,11 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
         """Measure ship-to-target distance using surface-to-surface separation."""
         target = next(body for body in bodies if body.name == self.scenario.mission.target_planet)
         return self.simulation.surface_distance_to(target)
+    def _source_surface_distance(self, bodies: list[BodyState]) -> float:
+        """Measure ship-to-source distance using surface-to-surface separation."""
+        source = next(body for body in bodies if body.name == self.scenario.mission.source_planet)
+        return self.simulation.surface_distance_to(source)
+
     def _source_surface_distance(self, bodies: list[BodyState]) -> float:
         """Measure ship-to-source distance using surface-to-surface separation."""
         source = next(body for body in bodies if body.name == self.scenario.mission.source_planet)
