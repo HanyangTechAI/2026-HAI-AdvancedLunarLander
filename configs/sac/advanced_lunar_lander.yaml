@@ -53,7 +53,7 @@ agent:
 
   gamma: 0.99
   tau: 0.005
-  target_entropy: -2.0
+  target_entropy: -3.0
 
 buffer:
   original_state_dim: 76

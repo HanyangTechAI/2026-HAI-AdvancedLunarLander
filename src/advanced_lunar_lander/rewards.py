@@ -34,7 +34,7 @@ def compute_lander_reward(
     reward = progress_reward
 
     distance_bonus = 1.0 / (1.0 + 0.01 * float(target_distance))
-    reward += 0.1 * distance_bonus
+    reward += 0.2 * distance_bonus
 
     # 출발 행성에서 멀어질수록 보상
 
@@ -50,10 +50,6 @@ def compute_lander_reward(
     # 출발 행성 근처에서 다시 가까워지는 행동 패널티
     if float(source_distance) < SOURCE_ESCAPE_DISTANCE and source_escape_delta < 0:
         reward += source_escape_delta * 0.12
-
-    # 출발 행성에서 어느 정도 벗어난 상태를 유지하면 작은 보상
-    if float(source_distance) >= SOURCE_ESCAPE_DISTANCE:
-        reward += 0.05
 
     # 출발 행성에 너무 가까우면 체류 패널티
     if float(source_distance) < SOURCE_NEAR_DISTANCE:
