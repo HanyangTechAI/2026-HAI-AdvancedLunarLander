@@ -66,5 +66,5 @@ runner:
   seed: null
   warmup_steps: 0
 
-  video_save_episode: 30
+  video_save_episode: 10
   buffer_save_interval: 50000
