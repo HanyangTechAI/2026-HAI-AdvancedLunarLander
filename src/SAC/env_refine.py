@@ -24,48 +24,65 @@ def refine_state(state: torch.Tensor) -> torch.Tensor:
 
     body_x = bodies[..., 0]
     body_y = bodies[..., 1]
+    body_vel_x = bodies[..., 2]
+    body_vel_y = bodies[..., 3]
 
-    # body feature 구조 기준
-    # index 8: is_target_planet
-    # index 9: is_source_planet
+    # body feature index
+    # 8: is_target_planet
+    # 9: is_source_planet
     target_mask = bodies[..., 8]
     source_mask = bodies[..., 9]
 
     eps = 1e-6
 
-    # flag를 이용해서 진짜 source/target body 위치 추출
+    # target position
     target_x = (body_x * target_mask).sum(dim=-1) / (target_mask.sum(dim=-1) + eps)
     target_y = (body_y * target_mask).sum(dim=-1) / (target_mask.sum(dim=-1) + eps)
 
+    # target velocity
+    target_vel_x = (body_vel_x * target_mask).sum(dim=-1) / (target_mask.sum(dim=-1) + eps)
+    target_vel_y = (body_vel_y * target_mask).sum(dim=-1) / (target_mask.sum(dim=-1) + eps)
+
+    # source position
     source_x = (body_x * source_mask).sum(dim=-1) / (source_mask.sum(dim=-1) + eps)
     source_y = (body_y * source_mask).sum(dim=-1) / (source_mask.sum(dim=-1) + eps)
 
-    # relative coordinates
-    rel_source_x = source_x - ship_pos_x
-    rel_source_y = source_y - ship_pos_y
-
+    # relative position
     rel_target_x = target_x - ship_pos_x
     rel_target_y = target_y - ship_pos_y
 
-    source_dist = torch.sqrt(rel_source_x ** 2 + rel_source_y ** 2)
+    rel_source_x = source_x - ship_pos_x
+    rel_source_y = source_y - ship_pos_y
+
+    # relative velocity to moving target
+    rel_target_vel_x = target_vel_x - ship_vel_x
+    rel_target_vel_y = target_vel_y - ship_vel_y
+
     target_dist = torch.sqrt(rel_target_x ** 2 + rel_target_y ** 2)
+    source_dist = torch.sqrt(rel_source_x ** 2 + rel_source_y ** 2)
 
-    source_angle = torch.atan2(rel_source_y, rel_source_x)
     target_angle = torch.atan2(rel_target_y, rel_target_x)
+    source_angle = torch.atan2(rel_source_y, rel_source_x)
 
-    source_bearing = source_angle - ship_angle
     target_bearing = target_angle - ship_angle
+    source_bearing = source_angle - ship_angle
 
     refined = torch.stack(
         [
             torch.sin(ship_angle),
             torch.cos(ship_angle),
             angular_velocity / ANG_VEL_SCALE,
+
             ship_vel_x / VEL_SCALE,
             ship_vel_y / VEL_SCALE,
+
             target_dist / POS_SCALE,
             torch.sin(target_bearing),
             torch.cos(target_bearing),
+
+            rel_target_vel_x / VEL_SCALE,
+            rel_target_vel_y / VEL_SCALE,
+
             source_dist / POS_SCALE,
             torch.sin(source_bearing),
             torch.cos(source_bearing),
