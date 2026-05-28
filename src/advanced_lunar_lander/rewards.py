@@ -40,11 +40,19 @@ def compute_lander_reward(
 
     source_escape_delta = float(source_distance) - float(previous_source_distance)
 
-    if source_escape_delta > 0:
+    SOURCE_SAFE_DISTANCE = 150.0
+    SOURCE_NEAR_DISTANCE = 80.0
+
+    # 출발 행성 근처에서 멀어질 때만 보상
+    if float(source_distance) < SOURCE_SAFE_DISTANCE and source_escape_delta > 0:
         reward += source_escape_delta * 0.05
 
-    # 출발 행성 근처에 계속 머무르면 약한 패널티
-    if float(source_distance) < 120.0:
+    # 출발 행성 근처에서 다시 가까워질 때만 패널티
+    if float(source_distance) < SOURCE_SAFE_DISTANCE and source_escape_delta < 0:
+        reward += source_escape_delta * 0.08
+
+    # 출발 행성에 너무 가까이 머무르면 추가 패널티
+    if float(source_distance) < SOURCE_NEAR_DISTANCE:
         reward -= 0.03
 
     reward -= 0.02
