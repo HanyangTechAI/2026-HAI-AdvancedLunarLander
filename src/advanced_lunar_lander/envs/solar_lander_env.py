@@ -164,6 +164,7 @@ class AdvancedLunarLanderEnv(gym.Env[np.ndarray, np.ndarray]):
             action=action,
             angular_velocity=result.ship.angular_velocity,
             local_velocity_x=result.ship.local_velocity[0],
+            local_velocity_y=result.ship.local_velocity[1],
             leg_contacts=result.ship.leg_contacts,
             contact=result.contact,
             success=result.success,

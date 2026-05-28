@@ -15,6 +15,7 @@ def compute_lander_reward(
     action: Any,
     angular_velocity: float,
     local_velocity_x: float,
+    local_velocity_y: float,
     leg_contacts: Any,
     contact: Any,
     success: bool,
@@ -36,6 +37,14 @@ def compute_lander_reward(
 
     distance_bonus = 1.0 / (1.0 + 0.01 * float(target_distance))
     reward += 0.3 * distance_bonus
+
+    target_near_bonus_range = 250.0
+
+    if float(target_distance) < target_near_bonus_range:
+        local_speed = np.sqrt(
+            float(local_velocity_x) ** 2 + float(local_velocity_y) ** 2
+        )
+        reward -= 0.004 * local_speed
 
     approach_speed = float(np.clip(target_approach_speed, -30.0, 30.0))
 
@@ -63,19 +72,21 @@ def compute_lander_reward(
         reward -= 10.0
 
     if contact_body == target_planet:
-        reward += 0.25 * float(leg_contact_array.sum())
+        reward += 2.0 * float(leg_contact_array.sum())
         if (
             _field(contact, "safe_speed")
             and _field(contact, "safe_spin")
             and not _field(contact, "hull_contact")
         ):
-            reward += 0.2
+            reward += 10.0
 
     if success:
         reward += 350.0
     elif terminated:
         if status == "landed_wrong_body":
             reward -= 200.0
+        elif contact_body == target_planet:
+            reward -= 40.0
         else:
             reward -= 140.0
     elif truncated:
