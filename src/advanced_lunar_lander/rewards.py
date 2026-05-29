@@ -28,11 +28,11 @@ def compute_lander_reward(
     leg_contact_array = np.asarray(leg_contacts, dtype=np.float64)
     delta_distance = float(previous_target_distance) - float(target_distance)
 
-    TARGET_SLOW_DISTANCE = 250.0
+    TARGET_SLOW_DISTANCE = 180.0
 
     if float(target_distance) >= TARGET_SLOW_DISTANCE:
         if delta_distance >= 0:
-            progress_reward = delta_distance * 0.25
+            progress_reward = delta_distance * 0.40
         else:
             progress_reward = delta_distance * 0.08
     else:
@@ -79,7 +79,7 @@ def compute_lander_reward(
 
     # 출발 행성에 너무 가까우면 패널티만 부여
     if float(source_distance) < SOURCE_NEAR_DISTANCE:
-        reward -= 0.08
+        reward -= 0.48
 
     reward -= 0.02
     reward -= 0.001 * float(np.linalg.norm(action_array))
@@ -89,24 +89,24 @@ def compute_lander_reward(
     contact_body = _field(contact, "body_name") if contact is not None else None
 
     if contact_body is not None and contact_body != target_planet:
-        reward -= 10.0
+        reward -= 100.0
 
     if contact_body == target_planet:
-        reward += 2.0 * float(leg_contact_array.sum())
+        reward += 10.0 * float(leg_contact_array.sum())
         if (
             _field(contact, "safe_speed")
             and _field(contact, "safe_spin")
             and not _field(contact, "hull_contact")
         ):
-            reward += 10.0
+            reward += 100.0
 
     if success:
-        reward += 350.0
+        reward += 500.0
     elif terminated:
         if status == "landed_wrong_body":
-            reward -= 200.0
+            reward -= 500.0
         elif contact_body == target_planet:
-            reward -= 40.0
+            reward += 0.0
         else:
             reward -= 140.0
     elif truncated:
