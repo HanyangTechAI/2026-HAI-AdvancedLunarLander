@@ -29,7 +29,7 @@ def compute_lander_reward(
 
     delta_distance = float(previous_target_distance) - float(target_distance)
 
-    TARGET_SLOW_DISTANCE = 180.0
+    TARGET_SLOW_DISTANCE = 300.0
 
     # 1. 목표 거리 변화 reward
     # 멀리 있을 때는 목표 접근을 보상하되, 너무 크게 주지 않음
@@ -56,7 +56,7 @@ def compute_lander_reward(
         local_speed = np.sqrt(
             float(local_velocity_x) ** 2 + float(local_velocity_y) ** 2
         )
-        reward -= 0.004 * local_speed
+        reward -= 0.01 * local_speed
 
     # 4. 목표 방향 접근 속도 reward
     approach_speed = float(np.clip(target_approach_speed, -30.0, 30.0))
@@ -68,20 +68,19 @@ def compute_lander_reward(
         else:
             reward += 0.05 * approach_speed
     else:
-        # 목표 근처에서는 과속 접근 방지
-        desired_approach_speed = max(2.0, float(target_distance) / 25.0)
+        desired_approach_speed = max(1.0, float(target_distance) / 40.0)
 
-        if approach_speed > 0:
-            reward += 0.03 * min(approach_speed, desired_approach_speed)
+        if approach_speed > desired_approach_speed:
+            reward -= 0.12 * (approach_speed - desired_approach_speed)
 
-        if abs(approach_speed) > desired_approach_speed:
-            reward -= 0.08 * (abs(approach_speed) - desired_approach_speed)
+        if approach_speed < -desired_approach_speed:
+            reward -= 0.05 * (-desired_approach_speed - approach_speed)
 
     # 5. 출발 행성 근처 체류 패널티
     SOURCE_NEAR_DISTANCE = 80.0
 
     if float(source_distance) < SOURCE_NEAR_DISTANCE:
-        reward -= 0.10
+        reward -= 0.20
 
     # 6. 기본 패널티
     reward -= 0.02
