@@ -179,10 +179,6 @@ def _source_distance(info: dict[str, object], source_planet: str, ship_radius: f
     raise KeyError(f"Unable to find source body {source_planet}")
 
 
-if __name__ == "__main__":
-    main()
-
-
 def _target_approach_speed(info: dict[str, object], target_planet: str) -> float:
     ship = info.get("ship")
     bodies = info.get("bodies")
@@ -205,3 +201,6 @@ def _target_approach_speed(info: dict[str, object], target_planet: str) -> float
             return float(np.dot(relative_velocity, target_direction))
 
     raise KeyError(f"Unable to find target body {target_planet}")
+
+if __name__ == "__main__":
+    main()
