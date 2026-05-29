@@ -28,10 +28,18 @@ def compute_lander_reward(
     leg_contact_array = np.asarray(leg_contacts, dtype=np.float64)
     delta_distance = float(previous_target_distance) - float(target_distance)
 
-    if delta_distance >= 0:
-        progress_reward = delta_distance * 0.35
+    TARGET_SLOW_DISTANCE = 250.0
+
+    if float(target_distance) >= TARGET_SLOW_DISTANCE:
+        if delta_distance >= 0:
+            progress_reward = delta_distance * 0.25
+        else:
+            progress_reward = delta_distance * 0.08
     else:
-        progress_reward = delta_distance * 0.10
+        if delta_distance >= 0:
+            progress_reward = delta_distance * 0.05
+        else:
+            progress_reward = delta_distance * 0.05
 
     reward = progress_reward
 
@@ -48,10 +56,22 @@ def compute_lander_reward(
 
     approach_speed = float(np.clip(target_approach_speed, -30.0, 30.0))
 
-    if approach_speed >= 0:
-        reward += 0.04 * approach_speed
+
+    if float(target_distance) >= TARGET_SLOW_DISTANCE:
+        # 목표가 멀리 있을 때는 목표 방향으로 빠르게 가는 것을 보상
+        if approach_speed >= 0:
+            reward += 0.10 * approach_speed
+        else:
+            reward += 0.05 * approach_speed
     else:
-        reward += 0.02 * approach_speed
+        # 목표 근처에서는 너무 빠르게 접근하면 패널티
+        desired_approach_speed = max(2.0, float(target_distance) / 25.0)
+
+        if approach_speed > 0:
+            reward += 0.03 * min(approach_speed, desired_approach_speed)
+
+        if abs(approach_speed) > desired_approach_speed:
+            reward -= 0.08 * (abs(approach_speed) - desired_approach_speed)
 
     # 출발 행성에서 멀어질수록 보상
 
