@@ -46,9 +46,8 @@ def compute_lander_reward(
     distance_bonus = 1.0 / (1.0 + 0.01 * float(target_distance))
     reward += 0.3 * distance_bonus
 
-    target_near_bonus_range = 250.0
 
-    if float(target_distance) < target_near_bonus_range:
+    if float(target_distance) < TARGET_SLOW_DISTANCE:
         local_speed = np.sqrt(
             float(local_velocity_x) ** 2 + float(local_velocity_y) ** 2
         )
