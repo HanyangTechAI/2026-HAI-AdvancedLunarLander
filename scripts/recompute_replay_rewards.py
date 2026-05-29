@@ -17,6 +17,7 @@ from advanced_lunar_lander.rewards import compute_lander_reward
 
 
 LOCAL_VELOCITY_X_INDEX = 15
+LOCAL_VELOCITY_Y_INDEX = 16
 
 
 def main() -> None:
@@ -90,9 +91,11 @@ def recompute_file(
             target_distance=info["target_distance"],
             previous_source_distance=item["previous_source_distance"],
             source_distance=item["source_distance"],
+            target_approach_speed=_target_approach_speed(info, target_planet),
             action=action,
             angular_velocity=ship["angular_velocity"],
             local_velocity_x=next_states[index, LOCAL_VELOCITY_X_INDEX],
+            local_velocity_y=next_states[index, LOCAL_VELOCITY_Y_INDEX],
             leg_contacts=ship["leg_contacts"],
             contact=info.get("contact"),
             success=bool(info.get("success", False)),
@@ -178,3 +181,27 @@ def _source_distance(info: dict[str, object], source_planet: str, ship_radius: f
 
 if __name__ == "__main__":
     main()
+
+
+def _target_approach_speed(info: dict[str, object], target_planet: str) -> float:
+    ship = info.get("ship")
+    bodies = info.get("bodies")
+
+    if not isinstance(ship, dict) or not isinstance(bodies, list):
+        raise KeyError("target_approach_speed requires info['ship'] and info['bodies']")
+
+    ship_pos = np.asarray(ship["position"], dtype=np.float64)
+    ship_vel = np.asarray(ship["velocity"], dtype=np.float64)
+
+    for body in bodies:
+        if isinstance(body, dict) and body.get("name") == target_planet:
+            target_pos = np.asarray(body["position"], dtype=np.float64)
+            target_vel = np.asarray(body["velocity"], dtype=np.float64)
+
+            to_target = target_pos - ship_pos
+            target_direction = to_target / (np.linalg.norm(to_target) + 1e-6)
+
+            relative_velocity = ship_vel - target_vel
+            return float(np.dot(relative_velocity, target_direction))
+
+    raise KeyError(f"Unable to find target body {target_planet}")
