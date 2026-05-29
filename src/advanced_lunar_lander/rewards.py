@@ -94,16 +94,20 @@ def compute_lander_reward(
     if contact_body is not None and contact_body != target_planet:
         reward -= 10.0
 
-    # 8. 목표 행성 접촉 보상
     if contact_body == target_planet:
-        reward += 2.0 * float(leg_contact_array.sum())
+        # 목표 행성에 도달했다는 것 자체를 보상
+        reward += 5.0
 
+        # 다리로 접촉하면 더 좋은 접촉
+        reward += 3.0 * float(leg_contact_array.sum())
+
+        # 안전 조건을 만족한 접촉이면 크게 보상
         if (
             _field(contact, "safe_speed")
             and _field(contact, "safe_spin")
             and not _field(contact, "hull_contact")
         ):
-            reward += 20.0
+            reward += 30.0
 
     # 9. 최종 성공/실패 reward
     if success:
@@ -112,7 +116,7 @@ def compute_lander_reward(
         if status == "landed_wrong_body":
             reward -= 200.0
         elif contact_body == target_planet:
-            reward -= 20.0
+            reward += 0.0
         else:
             reward -= 120.0
     elif truncated:
